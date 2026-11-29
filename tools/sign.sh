@@ -7,15 +7,18 @@
 #     "Apple Development: you@example.com (XXXXXXXXXX)"
 #     "Apple Distribution: Your Team (XXXXXXXXXX)"
 #
-# Requires: Xcode command line tools, a provisioning profile installed in
-# ~/Library/MobileDevice/Provisioning Profiles, ldid (brew install ldid) optional.
+# 元 IPA の entitlements は NetEase のチーム/バンドル ID を持っているため、
+# そのままでは App Store Connect に弾かれる。プロファイルから entitlements を作り直し、
+# application-identifier / keychain-access-groups を自分のチームとバンドル ID に差し替える。
+#
+# PlugIns（ウィジェット/通知拡張）は別 App ID のプロファイルが必要なため既定で削除する。
+# 残したい場合は KO_KEEP_PLUGINS=1 を付け、各拡張用のプロファイルも用意すること。
 set -euo pipefail
 
 IPA="${1:?usage: sign.sh <unsigned.ipa> <out.ipa> <identity>}"
 OUT="${2:?}"
 IDENTITY="${3:?}"
 
-# 出力先は cd 後に相対解決されないよう絶対化しておく
 mkdir -p "$(dirname "$OUT")"
 OUT="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
 
@@ -31,7 +34,6 @@ PROFILE=""
 if [ -n "${KO_PROFILE:-}" ]; then
     PROFILE="$KO_PROFILE"
 else
-    # newest profile whose entitlements contain the app id
     if [ -d "$HOME/Library/MobileDevice/Provisioning Profiles" ]; then
         PROFILE="$(for p in "$HOME/Library/MobileDevice/Provisioning Profiles"/*.mobileprovision; do
             [ -e "$p" ] || continue
@@ -54,13 +56,34 @@ find "$APP" -type f -perm -111 -exec chmod 755 {} \;
 if [ -f "$APP/Game" ]; then chmod 755 "$APP/Game"; fi
 find "$APP/Frameworks" -name "*.dylib" -exec chmod 755 {} \;
 
-echo "== entitlements"
+echo "== entitlements from profile"
+security cms -D -i "$PROFILE" > "$WORK/profile.plist"
+ENTSRC="$WORK/profile_ents.plist"
+/usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$WORK/profile.plist" > "$ENTSRC" 2>/dev/null \
+    || { echo "!! profile has no Entitlements"; exit 1; }
+
+TEAM="$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.team-identifier' "$ENTSRC")"
+BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+PRODID="$TEAM.$BUNDLE"
+echo "   team=$TEAM bundle=$BUNDLE"
+
 ENTS="$WORK/ents.plist"
-if [ -f "$APP/archived-expanded-entitlements.xcent" ]; then
-    cp "$APP/archived-expanded-entitlements.xcent" "$ENTS"
+cp "$ENTSRC" "$ENTS"
+/usr/libexec/PlistBuddy -c "Set :application-identifier $PRODID" "$ENTS"
+/usr/libexec/PlistBuddy -c "Set :com.apple.developer.team-identifier $TEAM" "$ENTS"
+/usr/libexec/PlistBuddy -c "Delete :keychain-access-groups" "$ENTS" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :keychain-access-groups array" "$ENTS"
+/usr/libexec/PlistBuddy -c "Add :keychain-access-groups:0 string $PRODID" "$ENTS"
+
+# 元の entitlements は使わない（チーム ID が違うため）
+rm -f "$APP/archived-expanded-entitlements.xcent"
+
+echo "== plugins"
+if [ "${KO_KEEP_PLUGINS:-0}" = "1" ]; then
+    echo "   keeping PlugIns (per-extension profiles required)"
 else
-    security cms -D -i "$PROFILE" > "$WORK/profile.plist"
-    /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$WORK/profile.plist" > "$ENTS"
+    rm -rf "$APP/PlugIns"
+    echo "   removed PlugIns"
 fi
 
 echo "== sign nested binaries first"
@@ -71,13 +94,18 @@ find "$APP/Frameworks" -type d -name "*.framework" | while read -r fw; do
     fi
 done
 find "$APP/Frameworks" -name "*.dylib" -exec codesign -f -s "$IDENTITY" --entitlements "$ENTS" {} \;
-find "$APP" -name "*.appex" -maxdepth 3 | while read -r ext; do
-    codesign -f -s "$IDENTITY" --entitlements "$ENTS" "$ext"
-done
+if [ "${KO_KEEP_PLUGINS:-0}" = "1" ]; then
+    find "$APP/PlugIns" -maxdepth 1 -name "*.appex" 2>/dev/null | while read -r ext; do
+        codesign -f -s "$IDENTITY" --entitlements "$ENTS" "$ext"
+    done
+fi
 
 echo "== sign bundle"
 codesign -f -s "$IDENTITY" --entitlements "$ENTS" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
+
+echo "== entitlement summary"
+codesign -d --entitlements :- "$APP" 2>/dev/null | /usr/libexec/PlistBuddy -c 'Print :application-identifier' /dev/stdin 2>/dev/null || true
 
 echo "== pack"
 rm -rf "$WORK/META-INF"
