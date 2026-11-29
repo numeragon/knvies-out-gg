@@ -140,6 +140,22 @@ Actions → "Build & upload to TestFlight" → Run workflow
 7. `xcrun altool --upload-app --apiKey ... --apiIssuer ...` でアップロード
 8. キーチェーンと API キーを後始末（`always()`）
 
+
+## 7. TestFlight 固有の落とし穴（実測済み）
+
+復号 IPA をそのまま上げると以下の順に弾かれるため、ワークフロー側で自動処理しています。
+
+| 症状 | 原因 | 対策（実装済み） |
+| --- | --- | --- |
+| macos-14 が即キャンセル | このアカウントでラベル未提供 | `runs-on: macos-latest` |
+| zig がリンクで SIGSEGV | zig 0.17 の iOS リンク不具合 | macOS では Xcode の clang を使用 |
+| ITMS-90163/90164（entitlements） | 元の entitlements が NetEase のチーム ID | プロファイルから entitlement を生成し自チーム ID に置換、PlugIns は削除 |
+| ITMS-90125（binary invalid） | 復号で `__TEXT` の maxprot が 5、暗号範囲が 1 ページ不足 | `__TEXT` を RWX に戻し、cryptid 0 のまま暗号範囲を `__TEXT` 全体に正規化 |
+| ITMS-90125（別件） | armv7 スライス入り framework | `lipo -thin arm64` で除去 |
+
+参考: `-Wl,-encryptable` 相当の状態（cryptid 0 + RWX + 全範囲）が提出用の正解で、
+cryptid 1 や cryptid 0 + 範囲ゼロでは通らないことを実測で確認しています。
+
 ## 6. 注意
 
 - `macos-14`（Apple Silicon）を使用。実行 20〜40 分、転送量が大きいため従量課金に注意。

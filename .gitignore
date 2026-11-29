@@ -5,3 +5,4 @@ build/payload/
 cert/
 com.netease.ko_*.ipa
 __pycache__/
+cheat/payload/__pycache__/

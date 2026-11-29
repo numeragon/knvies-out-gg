@@ -88,6 +88,10 @@ macOS が無い場合は CI で署名〜TestFlight まで実行できます。
 ```
 Actions → "Build & upload to TestFlight" → Run workflow
 ```
+> TestFlight では復号 IPA 由来の検出（ITMS-90125 等）を避けるため、署名時に
+> `__TEXT` を RWX に戻し暗号範囲を正規化、armv7 スライス除去、entitlements の自チーム化、
+> PlugIns 削除を自動で行います（`docs/CI.md` 7 章）。
+
 ## 4. 仕組み
 
 ### 4-1. オーバーレイ
