@@ -56,6 +56,21 @@ find "$APP" -type f -perm -111 -exec chmod 755 {} \;
 if [ -f "$APP/Game" ]; then chmod 755 "$APP/Game"; fi
 find "$APP/Frameworks" -name "*.dylib" -exec chmod 755 {} \;
 
+echo "== thin fat binaries to arm64"
+# App Store は arm64 以外のスライス（armv7 等）を拒否する（ITMS-90125）
+find "$APP" -type f | while read -r f; do
+    MAGIC=$(xxd -l 4 -p "$f" 2>/dev/null || true)
+    case "$MAGIC" in
+        cafebabe|cafebabf|bebafeca)
+            if lipo -info "$f" 2>/dev/null | grep -q arm64; then
+                lipo -thin arm64 "$f" -output "$f.thin" && mv "$f.thin" "$f"
+                chmod 755 "$f"
+                echo "   thinned $(basename "$f")"
+            fi
+            ;;
+    esac
+done
+
 echo "== entitlements from profile"
 security cms -D -i "$PROFILE" > "$WORK/profile.plist"
 ENTSRC="$WORK/profile_ents.plist"

@@ -95,7 +95,6 @@ jobs:
         env:
           KO_MARK_ENCRYPTED: "1"
           KO_CRYPTID: "1"
-          KO_SDK: "15.0"
         run: |
           if [ "${{ inputs.no_inject }}" = "true" ]; then
             echo "no_inject: copying source as-is"
