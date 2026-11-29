@@ -69,6 +69,7 @@ powershell -ExecutionPolicy Bypass -File tools/ci/make-p12.ps1 `
 成功すると base64 がクリップボードに入り、パスワードも表示されます。
 `BUILD_CERT_P12` に base64、`BUILD_CERT_PASSWORD` にそのパスワードを登録してください。
 
+> - `.p12` は macOS の `security import` が読めるよう 3DES/SHA1 で書き出しています（AES だと `MAC verification failed` になります）。
 > - `cert/key.pem` は秘密鍵です。コミットしないでください（`.gitignore` 済み）。
 > - 既存の配布証明書を使う場合は、管理者から**秘密鍵付きの .p12** を受け取る形でも構いません。
 > - macOS ならキーチェーンアクセスの「認証局に証明書を要求」でも同じものが作れます。

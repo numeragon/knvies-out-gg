@@ -40,7 +40,9 @@ if ($LASTEXITCODE -ne 0) {
     if ($LASTEXITCODE -ne 0) { throw ".cer を読めませんでした" }
 }
 
-& $openssl pkcs12 -export -inkey $Key -in $pem -out $p12 -passout "pass:$Password" -name "Knives Out Distribution"
+# macOS の security import は PBES2/AES を受け付けないため 3DES + SHA1 で書き出す
+& $openssl pkcs12 -export -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1 `
+    -inkey $Key -in $pem -out $p12 -passout "pass:$Password" -name "Knives Out Distribution"
 if ($LASTEXITCODE -ne 0) { throw ".p12 の作成に失敗しました" }
 
 Write-Host ".p12 を作成しました: $p12"
