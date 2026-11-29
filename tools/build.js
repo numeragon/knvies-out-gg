@@ -2,7 +2,8 @@
 /*
  * build.js - build the overlay dylib (arm64 iOS) with the python payload embedded.
  *
- * Requires zig on PATH or in ZIG env var.
+ * macOS  : Apple clang (Xcode SDK) を使う。zig 0.17 は iOS のリンクで SIGSEGV する。
+ * それ以外: zig cc を ZIG 環境変数で指定してクロスビルドする。
  */
 const fs = require('fs');
 const path = require('path');
@@ -14,11 +15,8 @@ const payloadPy = path.join(root, 'cheat', 'payload', 'esp.py');
 const outDir = path.join(root, 'build');
 const out = path.join(outDir, 'KnivesOverlay.dylib');
 
-const zig = process.env.ZIG || 'zig';
-
 function embed() {
     const py = fs.readFileSync(payloadPy, 'utf8').replace(/\r\n/g, '\n');
-    const chunks = [];
     let line = '';
     for (const ch of py) {
         let esc;
@@ -35,25 +33,52 @@ function embed() {
     fs.writeFileSync(path.join(src, 'payload.c'), c);
 }
 
+function sources() {
+    return fs.readdirSync(src)
+        .filter((f) => f.endsWith('.c') || f.endsWith('.S'))
+        .map((f) => path.join(src, f));
+}
+
+function darwinArgs(files) {
+    const sdk = execFileSync('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path']).toString().trim();
+    return {
+        cmd: 'xcrun',
+        args: ['--sdk', 'iphoneos', 'clang',
+            '-target', 'arm64-apple-ios13.0', '-isysroot', sdk,
+            '-dynamiclib', '-O2', '-w', '-fno-stack-protector',
+            '-Wl,-undefined,dynamic_lookup',
+            '-Wl,-install_name,@rpath/KnivesOverlay.dylib',
+            '-o', out, ...files],
+    };
+}
+
+function zigArgs(files) {
+    const zig = process.env.ZIG || 'zig';
+    return {
+        cmd: zig,
+        args: ['cc', '-target', 'aarch64-ios', '-dynamiclib', '-O2',
+            '-fno-sanitize=all', '-fno-stack-protector', '-w',
+            '-Wl,-undefined,dynamic_lookup',
+            '-Wl,-install_name,@rpath/KnivesOverlay.dylib',
+            '-o', out, ...files],
+    };
+}
+
 function main() {
     fs.mkdirSync(outDir, { recursive: true });
     embed();
 
-    const args = [
-        'cc', '-target', 'aarch64-ios', '-dynamiclib', '-O2',
-        '-fno-sanitize=all', '-fno-stack-protector', '-w',
-        '-Wl,-undefined,dynamic_lookup',
-        '-Wl,-install_name,@rpath/KnivesOverlay.dylib',
-        '-o', out,
-    ];
-    for (const f of fs.readdirSync(src)) {
-        if (f.endsWith('.c') || f.endsWith('.S')) args.push(path.join(src, f));
-    }
-    console.log('building dylib ...');
+    const files = sources();
+    const useClang = process.env.KO_CC !== 'zig' &&
+        (process.platform === 'darwin' || process.env.KO_CC === 'clang');
+    const { cmd, args } = useClang ? darwinArgs(files) : zigArgs(files);
+
+    console.log(`building dylib with ${cmd} ...`);
     try {
-        execFileSync(zig, args, { stdio: ['ignore', 'inherit', 'pipe'] });
+        execFileSync(cmd, args, { stdio: ['ignore', 'inherit', 'pipe'] });
     } catch (e) {
-        if (e.stderr) process.stderr.write(e.stderr.toString());
+        if (e.stderr && e.stderr.length) process.stderr.write(e.stderr.toString());
+        console.error(`failed: ${e.signal || e.status}`);
         throw e;
     }
     const size = fs.statSync(out).size;
