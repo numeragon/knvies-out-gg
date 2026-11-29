@@ -67,7 +67,17 @@ jobs:
           ls -d /Applications/Xcode*.app | tail -n1
 
       - name: Build overlay dylib
-        run: node tools/build.js
+        run: |
+          set -o pipefail
+          node tools/build.js 2>&1 | tee "$RUNNER_TEMP/build.log"
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            echo "=== zig probe (compile only) ==="
+            zig cc -target aarch64-ios -c cheat/src/start.c -o "$RUNNER_TEMP/p.o" 2>&1 | tail -n 40 || true
+            echo "=== zig env ==="
+            zig env 2>&1 | head -n 25 || true
+            exit "$code"
+          fi
 
       - name: Fetch source ipa
         env:
