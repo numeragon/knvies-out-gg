@@ -295,14 +295,14 @@ function main() {
         fail('Game.app/Game not found in the ipa');
 
     patchBinary(path.join(app, 'Game'));
-    if (process.env.KO_MARK_ENCRYPTED === '1') {
-        markEncrypted(path.join(app, 'Game'));
-        markEncrypted(path.join(fw, DYLIB_NAME));
-    }
 
     const fw = path.join(app, 'Frameworks');
     fs.mkdirSync(fw, { recursive: true });
     fs.copyFileSync(dylib, path.join(fw, DYLIB_NAME));
+    if (process.env.KO_MARK_ENCRYPTED === '1') {
+        markEncrypted(path.join(app, 'Game'));
+        markEncrypted(path.join(fw, DYLIB_NAME));
+    }
     console.log('copied ' + DYLIB_NAME + ' into Frameworks/');
 
     fs.rmSync(path.join(app, '_CodeSignature'), { recursive: true, force: true });
