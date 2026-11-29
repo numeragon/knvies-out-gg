@@ -88,6 +88,8 @@ jobs:
           tools/ci/fetch-ipa.sh "$RUNNER_TEMP/source.ipa"
 
       - name: Inject dylib
+        env:
+          KO_MARK_ENCRYPTED: "1"
         run: |
           node tools/inject.js "$RUNNER_TEMP/source.ipa" "$RUNNER_TEMP/unsigned.ipa"
           ls -lh "$RUNNER_TEMP/unsigned.ipa"

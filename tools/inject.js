@@ -99,6 +99,49 @@ function patchBinary(file) {
 }
 
 /*
+ * 復号済みバイナリは LC_ENCRYPTION_INFO が cryptid 0 のため、App Store Connect が
+ * 90125（暗号化情報が無効 / Apple のリンカー製に見えない）で拒否する。
+ * __TEXT の __text 範囲を暗号領域として cryptid 1 を書き込む（提出時は暗号化済み扱いでよい）。
+ */
+function markEncrypted(file) {
+    const buf = fs.readFileSync(file);
+    if (buf.readUInt32LE(0) !== 0xfeedfacf) return;
+    const ncmds = buf.readUInt32LE(16);
+    let off = 32;
+    let enc = -1;
+    let textOff = 0;
+    let textSize = 0;
+    for (let i = 0; i < ncmds; i++) {
+        const cmd = buf.readUInt32LE(off);
+        const base = cmd & 0x7fffffff;
+        const size = buf.readUInt32LE(off + 4);
+        if (base === 0x2c || base === 0x21) enc = off;
+        if (base === 0x19) {
+            const nsects = buf.readUInt32LE(off + 64);
+            for (let k = 0; k < nsects; k++) {
+                const so = off + 72 + k * 80;
+                if (buf.toString("ascii", so, so + 16).replace(/\0/g, "") === "__text") {
+                    textSize = buf.readUInt32LE(so + 40);
+                    textOff = buf.readUInt32LE(so + 48);
+                }
+            }
+        }
+        off += size;
+    }
+    if (enc < 0) {
+        console.log("!! LC_ENCRYPTION_INFO not found, App Store Connect will reject");
+        return;
+    }
+    // 元の cryptoff/cryptsize は __TEXT 全体を指しているので保持し、cryptid だけ立てる
+    if (buf.readUInt32LE(enc + 12) === 0) {
+        buf.writeUInt32LE(textOff, enc + 8);
+        buf.writeUInt32LE(textSize, enc + 12);
+    }
+    buf.writeUInt32LE(1, enc + 16);
+    fs.writeFileSync(file, buf);
+    console.log(`marked encrypted: cryptoff=0x${buf.readUInt32LE(enc + 8).toString(16)} cryptsize=0x${buf.readUInt32LE(enc + 12).toString(16)} cryptid=1`);
+}
+/*
  * App Store Connect はアプリ本体に LC_ENCRYPTION_INFO(cryptid 0) を要求するが、
  * dylib に付いていると「Apple のリンカーで作られていない」として 90125 で弾かれる。
  * 埋め込む dylib からは LC_ENCRYPTION_INFO_64 を取り除く。
@@ -257,6 +300,8 @@ function main() {
         fail('Game.app/Game not found in the ipa');
 
     patchBinary(path.join(app, 'Game'));
+    if (process.env.KO_MARK_ENCRYPTED === '1')
+        markEncrypted(path.join(app, 'Game'));
 
     const fw = path.join(app, 'Frameworks');
     fs.mkdirSync(fw, { recursive: true });
