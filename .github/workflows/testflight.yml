@@ -1,0 +1,209 @@
+name: Build & upload to TestFlight
+
+# 手動実行のみ（暴発して TestFlight を消費しないように）
+on:
+  workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: 元 IPA の URL（空なら secret IPA_URL / リポジトリの ipa/*.ipa を使用）
+        required: false
+      bundle_id:
+        description: 差し替える Bundle ID（未指定なら IPA のまま）
+        required: false
+      marketing_version:
+        description: CFBundleShortVersionString を変更する場合のみ指定（例 2.3.3）
+        required: false
+      build_number:
+        description: CFBundleVersion（空なら run_number を使用）
+        required: false
+      skip_upload:
+        description: 署名検証だけ行いアップロードしない
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    # macos-14 は Apple Silicon。Xcode と altool を使うため macOS 必須
+    runs-on: macos-14
+    timeout-minutes: 90
+    environment: testflight
+
+    env:
+      IPA_URL: ${{ inputs.ipa_url }}
+      OUTPUT_IPA: build/KnivesOut_dist.ipa
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf ~/Library/Developer/CoreSimulator/Caches/* 2>/dev/null || true
+          df -h /
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Toolchain check
+        run: |
+          set -e
+          command -v node && node -v
+          command -v zig && zig version
+          ls -d /Applications/Xcode*.app | tail -n1
+
+      - name: Build overlay dylib
+        run: node tools/build.js
+
+      - name: Fetch source ipa
+        env:
+          IPA_PART_URLS: ${{ secrets.IPA_PART_URLS }}
+        run: |
+          chmod +x tools/ci/*.sh
+          tools/ci/fetch-ipa.sh "$RUNNER_TEMP/source.ipa"
+
+      - name: Inject dylib
+        run: |
+          node tools/inject.js "$RUNNER_TEMP/source.ipa" "$RUNNER_TEMP/unsigned.ipa"
+          ls -lh "$RUNNER_TEMP/unsigned.ipa"
+
+      - name: Keep dylib artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KnivesOverlay-${{ github.run_number }}
+          path: build/KnivesOverlay.dylib
+          retention-days: 14
+
+      # 2.9GB あるため、artifact の 2GB 制限に当たる環境では失敗してよい
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: unsigned-ipa-${{ github.run_number }}
+          path: ${{ runner.temp }}/unsigned.ipa
+          retention-days: 5
+          compression-level: 0
+
+      # ------------------------------------------------------------------ #
+      # Bundle ID とビルド番号
+      # ------------------------------------------------------------------ #
+      - name: Set bundle id and build number
+        run: |
+          set -euo pipefail
+          BUILD="${{ inputs.build_number }}"
+          NEW_BUNDLE="${{ inputs.bundle_id }}"
+          [ -n "$BUILD" ] || BUILD="${{ github.run_number }}"
+          rm -rf "$RUNNER_TEMP/payload"
+          mkdir -p "$RUNNER_TEMP/payload"
+          unzip -q "$RUNNER_TEMP/unsigned.ipa" -d "$RUNNER_TEMP/payload"
+          APP="$(/bin/ls -d "$RUNNER_TEMP/payload"/Payload/*.app | head -n1)"
+          if [ -n "$NEW_BUNDLE" ]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $NEW_BUNDLE" "$APP/Info.plist"
+            echo "bundle id -> $NEW_BUNDLE"
+          fi
+          tools/ci/bump-version.sh "$APP" "$BUILD" "${{ inputs.marketing_version }}"
+          rm -f "$RUNNER_TEMP/unsigned.ipa"
+          ( cd "$RUNNER_TEMP/payload" && zip -qry "$RUNNER_TEMP/unsigned.ipa" Payload )
+
+      # ------------------------------------------------------------------ #
+      # 署名
+      # ------------------------------------------------------------------ #
+      - name: Prepare keychain
+        env:
+          CERT_P12: ${{ secrets.BUILD_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.BUILD_CERT_PASSWORD }}
+          PROFILE_B64: ${{ secrets.PROVISIONING_PROFILE }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+          KPASS="$(uuidgen)"
+          echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          echo "KPASS=$KPASS" >> "$GITHUB_ENV"
+
+          security create-keychain -p "$KPASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KPASS" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+
+          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KPASS" "$KEYCHAIN"
+
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          echo "$PROFILE_B64" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/ci.mobileprovision
+
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" \
+            | grep -E 'Apple (Distribution|Development)' | head -n1 | sed -E 's/.*"(.*)".*/\1/')"
+          test -n "$IDENTITY" || { echo "no codesigning identity in p12"; exit 1; }
+          echo "IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "identity: $IDENTITY"
+
+      - name: Verify profile matches bundle id
+        run: |
+          set -euo pipefail
+          security cms -D -i ~/Library/MobileDevice/Provisioning\ Profiles/ci.mobileprovision > "$RUNNER_TEMP/profile.plist"
+          APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$RUNNER_TEMP/profile.plist")"
+          unzip -p "$RUNNER_TEMP/unsigned.ipa" 'Payload/*.app/Info.plist' > "$RUNNER_TEMP/app.plist"
+          BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$RUNNER_TEMP/app.plist")"
+          echo "profile: $APP_ID"
+          echo "bundle : $BUNDLE"
+          case "$APP_ID" in
+            *".$BUNDLE"|"$BUNDLE") ;;
+            *) echo "!! bundle id がプロファイルと一致しません（bundle_id 入力かプロファイルを合わせてください）"; exit 1 ;;
+          esac
+          if /usr/libexec/PlistBuddy -c 'Print :ProvisionsAllDevices' "$RUNNER_TEMP/profile.plist" >/dev/null 2>&1; then
+            echo "note: Ad Hoc / 開発用プロファイルです（TestFlight には App Store 用を推奨）"
+          fi
+
+      - name: Sign
+        run: |
+          set -euo pipefail
+          chmod +x tools/sign.sh tools/ci/*.sh
+          KO_PROFILE="$HOME/Library/MobileDevice/Provisioning Profiles/ci.mobileprovision" \
+            ./tools/sign.sh "$RUNNER_TEMP/unsigned.ipa" "$OUTPUT_IPA" "$IDENTITY"
+          ls -lh "$OUTPUT_IPA"
+
+      - name: Show signature
+        run: |
+          set -euo pipefail
+          unzip -p "$OUTPUT_IPA" 'Payload/*.app/Frameworks/KnivesOverlay.dylib' > "$RUNNER_TEMP/k.dylib"
+          codesign -dv "$RUNNER_TEMP/k.dylib" 2>&1 | sed -n '1,8p'
+          unzip -l "$OUTPUT_IPA" | tail -n3
+
+      # ------------------------------------------------------------------ #
+      # アップロード
+      # ------------------------------------------------------------------ #
+      - name: Upload to TestFlight
+        if: ${{ !inputs.skip_upload }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          test -n "$ASC_KEY_ID" && test -n "$ASC_ISSUER_ID" && test -n "$ASC_KEY_P8" \
+            || { echo "App Store Connect API キーの secret が未設定です"; exit 1; }
+          mkdir -p ~/private_keys
+          echo "$ASC_KEY_P8" | base64 --decode > ~/private_keys/AuthKey_"$ASC_KEY_ID".p8
+
+          xcrun altool --upload-app -f "$OUTPUT_IPA" -t ios \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" --verbose
+
+      - name: Cleanup keychain
+        if: always()
+        run: |
+          security delete-keychain "$KEYCHAIN" 2>/dev/null || true
+          rm -f ~/private_keys/AuthKey_*.p8 || true

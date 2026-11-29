@@ -1,0 +1,7 @@
+ipa/*.ipa filter=lfs diff=lfs merge=lfs -text
+*.sh text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
+*.ps1 text eol=crlf
+*.dylib -text
+

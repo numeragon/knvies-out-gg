@@ -1,0 +1,7 @@
+work/
+build/*.ipa
+build/payload/
+
+cert/
+com.netease.ko_*.ipa
+__pycache__/
