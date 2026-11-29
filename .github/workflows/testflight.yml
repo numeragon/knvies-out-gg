@@ -201,6 +201,12 @@ jobs:
             ./tools/sign.sh "$RUNNER_TEMP/unsigned.ipa" "$OUTPUT_IPA" "$IDENTITY"
           ls -lh "$OUTPUT_IPA"
 
+      - name: Encryption diagnostics
+        run: |
+          B=build/payload/Payload/Game.app/Game
+          if [ -f "$B" ]; then xcrun vtool -show "$B" 2>&1 | sed -n '1,40p' || true; fi
+          if [ -f "$B" ]; then otool -l "$B" | grep -A5 -i LC_ENCRYPTION | sed -n '1,20p' || true; fi
+
       - name: Show signature
         run: |
           set -euo pipefail
