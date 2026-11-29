@@ -203,8 +203,8 @@ jobs:
       - name: Show signature
         run: |
           set -euo pipefail
-          unzip -p "$OUTPUT_IPA" 'Payload/*.app/Frameworks/KnivesOverlay.dylib' > "$RUNNER_TEMP/k.dylib"
-          codesign -dv "$RUNNER_TEMP/k.dylib" 2>&1 | sed -n '1,8p'
+          unzip -p "$OUTPUT_IPA" 'Payload/*.app/Frameworks/KnivesOverlay.dylib' > "$RUNNER_TEMP/k.dylib" 2>/dev/null || true
+          codesign -dv "$RUNNER_TEMP/k.dylib" 2>&1 | sed -n '1,8p' || true
           unzip -l "$OUTPUT_IPA" | tail -n3
 
       # ------------------------------------------------------------------ #
