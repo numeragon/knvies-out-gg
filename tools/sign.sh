@@ -15,6 +15,10 @@ IPA="${1:?usage: sign.sh <unsigned.ipa> <out.ipa> <identity>}"
 OUT="${2:?}"
 IDENTITY="${3:?}"
 
+# 出力先は cd 後に相対解決されないよう絶対化しておく
+mkdir -p "$(dirname "$OUT")"
+OUT="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
