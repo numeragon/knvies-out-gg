@@ -98,6 +98,38 @@ function patchBinary(file) {
     console.log(`patched ${path.basename(file)} (+${cmdSize} bytes, ${install})`);
 }
 
+/*
+ * App Store Connect はアプリ本体に LC_ENCRYPTION_INFO(cryptid 0) を要求するが、
+ * dylib に付いていると「Apple のリンカーで作られていない」として 90125 で弾かれる。
+ * 埋め込む dylib からは LC_ENCRYPTION_INFO_64 を取り除く。
+ */
+function stripEncryption(file) {
+    const buf = fs.readFileSync(file);
+    if (buf.readUInt32LE(0) !== 0xfeedfacf) return;
+    const ncmds = buf.readUInt32LE(16);
+    const sizeofcmds = buf.readUInt32LE(20);
+    let off = 32;
+    let hit = -1;
+    let hitSize = 0;
+    for (let i = 0; i < ncmds; i++) {
+        const cmd = buf.readUInt32LE(off) & 0x7fffffff;
+        const size = buf.readUInt32LE(off + 4);
+        if (cmd === 0x2c || cmd === 0x21) {
+            hit = off;
+            hitSize = size;
+            break;
+        }
+        off += size;
+    }
+    if (hit < 0) return;
+    buf.copy(buf, hit, hit + hitSize, 32 + sizeofcmds);
+    buf.fill(0, 32 + sizeofcmds - hitSize, 32 + sizeofcmds);
+    buf.writeUInt32LE(ncmds - 1, 16);
+    buf.writeUInt32LE(sizeofcmds - hitSize, 20);
+    fs.writeFileSync(file, buf);
+    console.log(`stripped LC_ENCRYPTION_INFO (${hitSize} bytes) from ${path.basename(file)}`);
+}
+
 /* ---------- zip writer (store only, keeps unix modes) ---------- */
 const CRC_TABLE = (() => {
     const t = new Int32Array(256);
@@ -229,6 +261,7 @@ function main() {
     const fw = path.join(app, 'Frameworks');
     fs.mkdirSync(fw, { recursive: true });
     fs.copyFileSync(dylib, path.join(fw, DYLIB_NAME));
+    stripEncryption(path.join(fw, DYLIB_NAME));
     console.log('copied ' + DYLIB_NAME + ' into Frameworks/');
 
     fs.rmSync(path.join(app, '_CodeSignature'), { recursive: true, force: true });
