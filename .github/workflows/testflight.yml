@@ -16,6 +16,10 @@ on:
       build_number:
         description: CFBundleVersion（空なら run_number を使用）
         required: false
+      no_inject:
+        description: 注入せずに署名だけ行う（切り分け用）
+        type: boolean
+        default: false
       skip_upload:
         description: 署名検証だけ行いアップロードしない
         type: boolean
@@ -92,7 +96,12 @@ jobs:
           KO_MARK_ENCRYPTED: "1"
           KO_CRYPTID: "1"
         run: |
-          node tools/inject.js "$RUNNER_TEMP/source.ipa" "$RUNNER_TEMP/unsigned.ipa"
+          if [ "${{ inputs.no_inject }}" = "true" ]; then
+            echo "no_inject: copying source as-is"
+            cp "$RUNNER_TEMP/source.ipa" "$RUNNER_TEMP/unsigned.ipa"
+          else
+            node tools/inject.js "$RUNNER_TEMP/source.ipa" "$RUNNER_TEMP/unsigned.ipa"
+          fi
           ls -lh "$RUNNER_TEMP/unsigned.ipa"
 
       - name: Keep dylib artifact
