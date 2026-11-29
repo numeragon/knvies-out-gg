@@ -30,8 +30,9 @@ concurrency:
 
 jobs:
   testflight:
-    # macos-14 は Apple Silicon。Xcode と altool を使うため macOS 必須
-    runs-on: macos-14
+    # Xcode と altool を使うため macOS 必須。macos-14 固定はこのアカウントで
+    # 即キャンセルされたため macos-latest を使う
+    runs-on: macos-latest
     timeout-minutes: 90
     environment: testflight
 
