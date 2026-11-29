@@ -112,11 +112,13 @@ function markEncrypted(file) {
     let segOff = 0;
     let segSize = 0;
     let segCmd = -1;
+    let bv = -1;
     for (let i = 0; i < ncmds; i++) {
         const cmd = buf.readUInt32LE(off);
         const base = cmd & 0x7fffffff;
         const size = buf.readUInt32LE(off + 4);
         if (base === 0x2c || base === 0x21) enc = off;
+        if (base === 0x32) bv = off;
         if (base === 0x19 && buf.toString('ascii', off + 8, off + 24).replace(/\0/g, '') === '__TEXT') {
             segOff = buf.readUInt32LE(off + 40);
             segSize = Number(buf.readBigUInt64LE(off + 32)); /* vmsize */
@@ -137,6 +139,10 @@ function markEncrypted(file) {
     if (segCmd >= 0 && !zero)
         buf.writeUInt32LE(7, segCmd + 56); /* FairPlay 済みと同じ __TEXT の maxprot=rwx */
     buf.writeUInt32LE(process.env.KO_CRYPTID === '1' ? 1 : 0, enc + 16);
+    if (bv >= 0 && process.env.KO_SDK) {
+        const v = process.env.KO_SDK.split('.').map(Number);
+        buf.writeUInt32LE(((v[0] & 0xffff) << 16) | (v[1] & 0xff), bv + 16);
+    }
     fs.writeFileSync(file, buf);
     console.log(`normalised encryption info on ${require('path').basename(file)}: cryptoff=0x${cryptOff.toString(16)} cryptsize=0x${cryptSize.toString(16)} cryptid=${buf.readUInt32LE(enc + 16)}`);
 }
