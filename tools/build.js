@@ -50,7 +50,12 @@ function main() {
         if (f.endsWith('.c') || f.endsWith('.S')) args.push(path.join(src, f));
     }
     console.log('building dylib ...');
-    execFileSync(zig, args, { stdio: 'inherit' });
+    try {
+        execFileSync(zig, args, { stdio: ['ignore', 'inherit', 'pipe'] });
+    } catch (e) {
+        if (e.stderr) process.stderr.write(e.stderr.toString());
+        throw e;
+    }
     const size = fs.statSync(out).size;
     console.log(`ok -> ${out} (${size} bytes)`);
 }
