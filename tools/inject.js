@@ -109,37 +109,32 @@ function markEncrypted(file) {
     const ncmds = buf.readUInt32LE(16);
     let off = 32;
     let enc = -1;
-    let textOff = 0;
-    let textSize = 0;
+    let segOff = 0;
+    let segSize = 0;
     for (let i = 0; i < ncmds; i++) {
         const cmd = buf.readUInt32LE(off);
         const base = cmd & 0x7fffffff;
         const size = buf.readUInt32LE(off + 4);
         if (base === 0x2c || base === 0x21) enc = off;
-        if (base === 0x19) {
-            const nsects = buf.readUInt32LE(off + 64);
-            for (let k = 0; k < nsects; k++) {
-                const so = off + 72 + k * 80;
-                if (buf.toString("ascii", so, so + 16).replace(/\0/g, "") === "__text") {
-                    textSize = buf.readUInt32LE(so + 40);
-                    textOff = buf.readUInt32LE(so + 48);
-                }
-            }
+        if (base === 0x19 && buf.toString('ascii', off + 8, off + 24).replace(/\0/g, '') === '__TEXT') {
+            segOff = buf.readUInt32LE(off + 40);
+            segSize = buf.readUInt32LE(off + 48);
         }
         off += size;
     }
     if (enc < 0) {
-        console.log("!! LC_ENCRYPTION_INFO not found, App Store Connect will reject");
+        console.log('!! LC_ENCRYPTION_INFO not found, App Store Connect will reject');
         return;
     }
-    // 元の cryptoff/cryptsize は __TEXT 全体を指しているので保持し、cryptid だけ立てる
-    if (buf.readUInt32LE(enc + 12) === 0) {
-        buf.writeUInt32LE(textOff, enc + 8);
-        buf.writeUInt32LE(textSize, enc + 12);
-    }
-    buf.writeUInt32LE(1, enc + 16);
+    // 暗号範囲は __TEXT 全体（先頭ページはヘッダなので除く）を指すよう正規化する
+    const cryptOff = segOff > 0 ? segOff : 0x4000;
+    const cryptSize = segSize > cryptOff ? segSize - cryptOff : 0x1000;
+    buf.writeUInt32LE(cryptOff, enc + 8);
+    buf.writeUInt32LE(cryptSize, enc + 12);
+    if (process.env.KO_CRYPTID === '1')
+        buf.writeUInt32LE(1, enc + 16);
     fs.writeFileSync(file, buf);
-    console.log(`marked encrypted: cryptoff=0x${buf.readUInt32LE(enc + 8).toString(16)} cryptsize=0x${buf.readUInt32LE(enc + 12).toString(16)} cryptid=1`);
+    console.log(`normalised encryption info on ${require('path').basename(file)}: cryptoff=0x${cryptOff.toString(16)} cryptsize=0x${cryptSize.toString(16)} cryptid=${buf.readUInt32LE(enc + 16)}`);
 }
 /*
  * App Store Connect はアプリ本体に LC_ENCRYPTION_INFO(cryptid 0) を要求するが、
@@ -300,13 +295,14 @@ function main() {
         fail('Game.app/Game not found in the ipa');
 
     patchBinary(path.join(app, 'Game'));
-    if (process.env.KO_MARK_ENCRYPTED === '1')
+    if (process.env.KO_MARK_ENCRYPTED === '1') {
         markEncrypted(path.join(app, 'Game'));
+        markEncrypted(path.join(fw, DYLIB_NAME));
+    }
 
     const fw = path.join(app, 'Frameworks');
     fs.mkdirSync(fw, { recursive: true });
     fs.copyFileSync(dylib, path.join(fw, DYLIB_NAME));
-    stripEncryption(path.join(fw, DYLIB_NAME));
     console.log('copied ' + DYLIB_NAME + ' into Frameworks/');
 
     fs.rmSync(path.join(app, '_CodeSignature'), { recursive: true, force: true });
