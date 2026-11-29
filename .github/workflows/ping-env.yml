@@ -1,0 +1,9 @@
+name: ping-env
+on:
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    environment: testflight
+    steps:
+      - run: echo ok
