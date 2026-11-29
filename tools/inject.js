@@ -128,14 +128,15 @@ function markEncrypted(file) {
         console.log('!! LC_ENCRYPTION_INFO not found, App Store Connect will reject');
         return;
     }
-    // 暗号範囲は __TEXT 全体（先頭ページはヘッダなので除く）を指すよう正規化する
-    const cryptOff = segOff > 0 ? segOff : 0x4000;
-    const cryptSize = segSize > cryptOff ? segSize - cryptOff : 0x1000;
+    // KO_ZERO=1 なら「未暗号化」として範囲を全消しにする
+    const zero = process.env.KO_ZERO === '1';
+    const cryptOff = zero ? 0 : (segOff > 0 ? segOff : 0x4000);
+    const cryptSize = zero ? 0 : (segSize > cryptOff ? segSize - cryptOff : 0x1000);
     buf.writeUInt32LE(cryptOff, enc + 8);
     buf.writeUInt32LE(cryptSize, enc + 12);
-    if (segCmd >= 0)
+    if (segCmd >= 0 && !zero)
         buf.writeUInt32LE(7, segCmd + 56); /* FairPlay 済みと同じ __TEXT の maxprot=rwx */
-    buf.writeUInt32LE(1, enc + 16);
+    buf.writeUInt32LE(process.env.KO_CRYPTID === '1' ? 1 : 0, enc + 16);
     fs.writeFileSync(file, buf);
     console.log(`normalised encryption info on ${require('path').basename(file)}: cryptoff=0x${cryptOff.toString(16)} cryptsize=0x${cryptSize.toString(16)} cryptid=${buf.readUInt32LE(enc + 16)}`);
 }
