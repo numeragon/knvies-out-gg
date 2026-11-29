@@ -68,9 +68,10 @@ jobs:
 
       - name: Build overlay dylib
         run: |
-          set -o pipefail
+          set +e
           node tools/build.js 2>&1 | tee "$RUNNER_TEMP/build.log"
           code=${PIPESTATUS[0]}
+          set -e
           if [ "$code" -ne 0 ]; then
             echo "=== zig probe (compile only) ==="
             zig cc -target aarch64-ios -c cheat/src/start.c -o "$RUNNER_TEMP/p.o" 2>&1 | tail -n 40 || true
