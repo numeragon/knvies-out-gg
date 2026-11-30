@@ -203,24 +203,22 @@ jobs:
       - name: Build archive and export IPA
         run: |
           set -euo pipefail
-          APP="$(/bin/ls -d "$RUNNER_TEMP/payload"/Payload/*.app | head -n1)"
-          rm -rf "$APP/PlugIns"
-
-          # 元 IPA の署名は NetEase チームの entitlements を指すため、exportArchive が
-          # それを読んでしまう。Mach-O から署名を落として xcent を使わせる。
-          echo "== strip old signatures"
-          codesign --remove-signature "$APP/Game" 2>/dev/null || true
-          find "$APP/Frameworks" -type f -perm -111 -exec codesign --remove-signature {} \; 2>/dev/null || true
-          rm -rf "$APP/_CodeSignature" "$APP/embedded.mobileprovision"
+          PAY="$RUNNER_TEMP/archive-payload"
+          rm -rf "$PAY"; mkdir -p "$PAY"
+          unzip -q "$RUNNER_TEMP/unsigned.ipa" -d "$PAY"
+          APP="$(/bin/ls -d "$PAY"/Payload/*.app | head -n1)"
 
           ARCH="$RUNNER_TEMP/Game.xcarchive"
           rm -rf "$ARCH"
           mkdir -p "$ARCH/Products/Applications"
-          chmod +x tools/embed-swift.sh
+          chmod +x tools/embed-swift.sh tools/sign-app.sh
           tools/embed-swift.sh "$APP" "$ARCH/SwiftSupport/iphoneos"
 
-          # exportArchive は archive 内の xcent をプロファイルと突き合わせる。
-          # 元アプリの NetEase 向け entitlements を捨て、プロファイルから作り直す。
+          # 元アプリの NetEase 署名を自チームの profile entitlements で置き換える。
+          # これをしないと exportArchive が元の entitlements を読んで失敗する。
+          KO_PROFILE="$RUNNER_TEMP/ci.mobileprovision" tools/sign-app.sh "$APP" "$IDENTITY"
+
+          # exportArchive が参照する xcent も署名と同じ内容にしておく
           B="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
           /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$RUNNER_TEMP/profile.plist" > "$RUNNER_TEMP/ents.plist"
           /usr/libexec/PlistBuddy -c "Set :application-identifier $APPLE_TEAM_ID.$B" "$RUNNER_TEMP/ents.plist"
