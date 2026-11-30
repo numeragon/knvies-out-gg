@@ -291,6 +291,9 @@ jobs:
           test "$COUNT" -gt 0 || { echo "SwiftSupport is empty (90424)"; exit 1; }
           test "$FW" -eq "$COUNT" || { echo "SwiftSupport と Frameworks の Swift libs 数が一致しません (90429)"; exit 1; }
 
+          BARE="$(unzip -Z1 "$OUTPUT_IPA" | grep -E '^Payload/[^/]+\.app/Frameworks/[^/]+\.dylib$' | grep -v '/libswift' || true)"
+          if [ -n "$BARE" ]; then echo "Frameworks 直下に裸の .dylib があります:"; echo "$BARE"; exit 1; fi
+
           for name in $(unzip -Z1 "$OUTPUT_IPA" | grep -E 'SwiftSupport/iphoneos/.*\.dylib' | sed 's#.*/##'); do
             unzip -p "$OUTPUT_IPA" "Payload/Game.app/Frameworks/$name" > "$RUNNER_TEMP/fw.dylib"
             unzip -p "$OUTPUT_IPA" "SwiftSupport/iphoneos/$name" > "$RUNNER_TEMP/ss.dylib"

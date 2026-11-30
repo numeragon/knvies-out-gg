@@ -12,7 +12,23 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const DYLIB_NAME = 'KnivesOverlay.dylib';
+const FRAMEWORK_NAME = 'KnivesOverlay.framework';
+const FRAMEWORK_BIN = 'KnivesOverlay.dylib';
 const LC_LOAD_DYLIB = 0xc;
+const FRAMEWORK_INFO = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleExecutable</key><string>${FRAMEWORK_BIN}</string>
+  <key>CFBundleIdentifier</key><string>com.knivesoutez.koez.KnivesOverlay</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>KnivesOverlay</string>
+  <key>CFBundlePackageType</key><string>FMWK</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>MinimumOSVersion</key><string>13.0</string>
+</dict></plist>
+`;
 
 const root = path.resolve(__dirname, '..');
 const dylib = path.join(root, 'build', DYLIB_NAME);
@@ -58,8 +74,8 @@ function patchBinary(file) {
         } else if (base === 0xc) {
             const no = buf.readUInt32LE(off + 8);
             const name = buf.toString('utf8', off + no, off + size).replace(/\0/g, '');
-            if (name.includes(DYLIB_NAME))
-                fail('binary already contains ' + DYLIB_NAME);
+            if (name.includes('KnivesOverlay'))
+                fail('binary already contains KnivesOverlay');
         }
         off += size;
     }
@@ -67,7 +83,7 @@ function patchBinary(file) {
     if (!rpaths.some((r) => r.includes('Frameworks')))
         fail('no @executable_path/Frameworks rpath, cannot reference the dylib');
 
-    const install = '@rpath/' + DYLIB_NAME;
+    const install = '@rpath/' + FRAMEWORK_NAME + '/' + FRAMEWORK_BIN;
     const nameBytes = Buffer.from(install + '\0', 'utf8');
     const cmdSize = align8(24 + nameBytes.length);
     const lc = Buffer.alloc(cmdSize);
@@ -308,12 +324,15 @@ function main() {
 
     const fw = path.join(app, 'Frameworks');
     fs.mkdirSync(fw, { recursive: true });
-    fs.copyFileSync(dylib, path.join(fw, DYLIB_NAME));
+    const fwDir = path.join(fw, FRAMEWORK_NAME);
+    fs.mkdirSync(fwDir, { recursive: true });
+    fs.copyFileSync(dylib, path.join(fwDir, FRAMEWORK_BIN));
+    fs.writeFileSync(path.join(fwDir, 'Info.plist'), FRAMEWORK_INFO);
     if (process.env.KO_MARK_ENCRYPTED === '1') {
         markEncrypted(path.join(app, 'Game'));
-        markEncrypted(path.join(fw, DYLIB_NAME));
+        markEncrypted(path.join(fwDir, FRAMEWORK_BIN));
     }
-    console.log('copied ' + DYLIB_NAME + ' into Frameworks/');
+    console.log('copied ' + FRAMEWORK_NAME + '/' + FRAMEWORK_BIN + ' into Frameworks/');
 
     fs.rmSync(path.join(app, '_CodeSignature'), { recursive: true, force: true });
     fs.rmSync(path.join(work, 'META-INF'), { recursive: true, force: true });

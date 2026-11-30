@@ -60,10 +60,15 @@ rm -rf "$APP/PlugIns"
 echo "   removed PlugIns"
 
 echo "== sign nested binaries first"
+if [ -f "$APP/Frameworks/KnivesOverlay.framework/KnivesOverlay.dylib" ]; then
+    install_name_tool -id "@rpath/KnivesOverlay.framework/KnivesOverlay.dylib" \
+        "$APP/Frameworks/KnivesOverlay.framework/KnivesOverlay.dylib" 2>/dev/null || true
+fi
 find "$APP/Frameworks" -type d -name "*.framework" | while read -r fw; do
-    NAME="$(basename "$fw" .framework)"
-    if [ -f "$fw/$NAME" ]; then
-        codesign -f -s "$IDENTITY" --timestamp=none --entitlements "$ENTS" "$fw/$NAME"
+    EXEC="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$fw/Info.plist" 2>/dev/null || true)"
+    [ -n "$EXEC" ] || EXEC="$(basename "$fw" .framework)"
+    if [ -f "$fw/$EXEC" ]; then
+        codesign -f -s "$IDENTITY" --timestamp=none --entitlements "$ENTS" "$fw/$EXEC"
     fi
 done
 find "$APP/Frameworks" -name "*.dylib" -exec codesign -f -s "$IDENTITY" --timestamp=none --entitlements "$ENTS" {} \;
