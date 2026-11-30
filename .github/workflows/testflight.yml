@@ -142,7 +142,7 @@ jobs:
           ( cd "$RUNNER_TEMP/payload" && zip -qry "$RUNNER_TEMP/unsigned.ipa" Payload )
 
       # ------------------------------------------------------------------ #
-      # 署名
+      # 署名（archive → exportArchive の正規経路）
       # ------------------------------------------------------------------ #
       - name: Prepare keychain
         env:
@@ -164,10 +164,6 @@ jobs:
           echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" \
             -T /usr/bin/codesign -T /usr/bin/security
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KPASS" "$KEYCHAIN"
-
-          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          echo "$PROFILE_B64" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/ci.mobileprovision
 
           IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" \
             | grep -E 'Apple (Distribution|Development)' | head -n1 | sed -E 's/.*"(.*)".*/\1/')"
@@ -175,13 +171,25 @@ jobs:
           echo "IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
           echo "identity: $IDENTITY"
 
+          echo "$PROFILE_B64" | base64 --decode > "$RUNNER_TEMP/ci.mobileprovision"
+          security cms -D -i "$RUNNER_TEMP/ci.mobileprovision" > "$RUNNER_TEMP/profile.plist"
+          UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/profile.plist")"
+          TEAM="$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$RUNNER_TEMP/profile.plist" || true)"
+          if [ -z "$TEAM" ]; then
+            TEAM="$(echo "$IDENTITY" | sed -nE 's/.*\(([A-Z0-9]+)\)$/\1/p')"
+          fi
+          test -n "$TEAM" || { echo "team id を特定できません"; exit 1; }
+          echo "APP_PROFILE_UUID=$UUID" >> "$GITHUB_ENV"
+          echo "APPLE_TEAM_ID=$TEAM" >> "$GITHUB_ENV"
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          cp "$RUNNER_TEMP/ci.mobileprovision" ~/Library/MobileDevice/Provisioning\ Profiles/"$UUID".mobileprovision
+
       - name: Verify profile matches bundle id
         run: |
           set -euo pipefail
-          security cms -D -i ~/Library/MobileDevice/Provisioning\ Profiles/ci.mobileprovision > "$RUNNER_TEMP/profile.plist"
           APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$RUNNER_TEMP/profile.plist")"
-          unzip -p "$RUNNER_TEMP/unsigned.ipa" 'Payload/*.app/Info.plist' > "$RUNNER_TEMP/app.plist"
-          BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$RUNNER_TEMP/app.plist")"
+          BUNDLE="$(unzip -p "$RUNNER_TEMP/unsigned.ipa" 'Payload/*.app/Info.plist' > "$RUNNER_TEMP/app.plist" \
+            && /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$RUNNER_TEMP/app.plist")"
           echo "profile: $APP_ID"
           echo "bundle : $BUNDLE"
           case "$APP_ID" in
@@ -192,35 +200,109 @@ jobs:
             echo "note: Ad Hoc / 開発用プロファイルです（TestFlight には App Store 用を推奨）"
           fi
 
-      - name: Sign
+      - name: Build archive and export IPA
         run: |
           set -euo pipefail
-          chmod +x tools/sign.sh tools/ci/*.sh
-          KO_PROFILE="$HOME/Library/MobileDevice/Provisioning Profiles/ci.mobileprovision" \
-            ./tools/sign.sh "$RUNNER_TEMP/unsigned.ipa" "$OUTPUT_IPA" "$IDENTITY"
-          ls -lh "$OUTPUT_IPA"
+          APP="$(/bin/ls -d "$RUNNER_TEMP/payload"/Payload/*.app | head -n1)"
+          rm -rf "$APP/PlugIns"
 
-      - name: Encryption diagnostics
-        run: |
-          B=build/payload/Payload/Game.app/Game
-          if [ -f "$B" ]; then xcrun vtool -show "$B" 2>&1 | sed -n '1,40p' || true; fi
-          if [ -f "$B" ]; then otool -l "$B" | grep -A5 -i LC_ENCRYPTION | sed -n '1,20p' || true; fi
+          ARCH="$RUNNER_TEMP/Game.xcarchive"
+          rm -rf "$ARCH"
+          mkdir -p "$ARCH/Products/Applications"
+          chmod +x tools/embed-swift.sh
+          tools/embed-swift.sh "$APP" "$ARCH/SwiftSupport/iphoneos"
+          cp -R "$APP" "$ARCH/Products/Applications/Game.app"
 
-      - name: Show signature
+          BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")"
+          BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")"
+          cat > "$ARCH/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>ApplicationProperties</key><dict>
+              <key>ApplicationPath</key><string>Applications/Game.app</string>
+              <key>CFBundleIdentifier</key><string>$BUNDLE</string>
+              <key>CFBundleShortVersionString</key><string>$VERSION</string>
+              <key>CFBundleVersion</key><string>$BUILD</string>
+              <key>SigningIdentity</key><string>$IDENTITY</string>
+            </dict>
+            <key>ArchiveVersion</key><integer>2</integer>
+            <key>Name</key><string>Game</string>
+            <key>SchemeName</key><string>Game</string>
+          </dict></plist>
+          PLIST
+
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>export</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>$IDENTITY</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>provisioningProfiles</key><dict>
+              <key>$BUNDLE</key><string>$APP_PROFILE_UUID</string>
+            </dict>
+            <key>uploadSymbols</key><false/>
+            <key>stripSwiftSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+
+          rm -rf "$RUNNER_TEMP/export"
+          mkdir -p "$RUNNER_TEMP/export"
+          xcodebuild -exportArchive \
+            -archivePath "$ARCH" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" 2>&1 | tee "$RUNNER_TEMP/export.log"
+
+          IPA="$(find "$RUNNER_TEMP/export" -maxdepth 1 -name '*.ipa' -print -quit)"
+          test -n "$IPA" || { echo "xcodebuild が IPA を出力しませんでした"; exit 1; }
+          echo "OUTPUT_IPA=$IPA" >> "$GITHUB_ENV"
+          ls -lh "$IPA"
+
+      - name: Dump and verify IPA layout
         run: |
           set -euo pipefail
-          unzip -p "$OUTPUT_IPA" 'Payload/*.app/Frameworks/KnivesOverlay.dylib' > "$RUNNER_TEMP/k.dylib" 2>/dev/null || true
-          codesign -dv "$RUNNER_TEMP/k.dylib" 2>&1 | sed -n '1,8p' || true
-          unzip -l "$OUTPUT_IPA" | tail -n3
-
-      - name: Verify SwiftSupport
-        run: |
-          set -euo pipefail
+          echo "== IPA layout"
+          unzip -l "$OUTPUT_IPA" | grep -E 'Payload/[^/]+\.app/(Frameworks|Info\.plist)|SwiftSupport/' | sed -n '1,80p'
           COUNT="$(unzip -l "$OUTPUT_IPA" | grep -c 'SwiftSupport/iphoneos/.*\.dylib' || true)"
-          FW="$(unzip -l "$OUTPUT_IPA" | grep -c 'Payload/.*\.app/Frameworks/libswift.*\.dylib' || true)"
-          echo "SwiftSupport dylibs: $COUNT / Frameworks dylibs: $FW"
-          test "$COUNT" -gt 0 || { echo "SwiftSupport is empty (ITMS-90424)"; exit 1; }
-          test "$FW" -ge "$COUNT" || { echo "Frameworks に Swift libs がありません (ITMS-90429)"; exit 1; }
+          FW="$(unzip -l "$OUTPUT_IPA" | grep -c 'Payload/[^/]+\.app/Frameworks/libswift.*\.dylib' || true)"
+          echo "SwiftSupport=$COUNT Frameworks=$FW"
+          test "$COUNT" -gt 0 || { echo "SwiftSupport is empty (90424)"; exit 1; }
+          test "$FW" -eq "$COUNT" || { echo "SwiftSupport と Frameworks の Swift libs 数が一致しません (90429)"; exit 1; }
+
+          for name in $(unzip -Z1 "$OUTPUT_IPA" | grep 'SwiftSupport/iphoneos/.*\.dylib' | sed 's#.*/##'); do
+            unzip -p "$OUTPUT_IPA" "Payload/Game.app/Frameworks/$name" > "$RUNNER_TEMP/fw.dylib"
+            unzip -p "$OUTPUT_IPA" "SwiftSupport/iphoneos/$name" > "$RUNNER_TEMP/ss.dylib"
+            FW_TEAM="$(codesign -dv "$RUNNER_TEMP/fw.dylib" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+            SS_TEAM="$(codesign -dv "$RUNNER_TEMP/ss.dylib" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+            test "$FW_TEAM" = "$APPLE_TEAM_ID" || { echo "$name: Frameworks 側が自チーム署名ではありません ($FW_TEAM)"; exit 1; }
+            test "$SS_TEAM" != "$APPLE_TEAM_ID" || { echo "$name: SwiftSupport が Apple 署名ではありません ($SS_TEAM)"; exit 1; }
+          done
+          echo "signature layout OK"
+
+      - name: Prepare App Store Connect key
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          test -n "$ASC_KEY_ID" && test -n "$ASC_KEY_P8" || { echo "ASC API キーの secret が未設定です"; exit 1; }
+          mkdir -p ~/private_keys
+          echo "$ASC_KEY_P8" | base64 --decode > ~/private_keys/AuthKey_"$ASC_KEY_ID".p8
+          chmod 600 ~/private_keys/AuthKey_"$ASC_KEY_ID".p8
+
+      - name: Validate with altool
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          xcrun altool --validate-app -f "$OUTPUT_IPA" -t ios \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" --verbose
 
       # ------------------------------------------------------------------ #
       # アップロード

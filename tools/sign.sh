@@ -153,13 +153,15 @@ else
 fi
 
 echo "== sign nested binaries first"
-find "$APP/Frameworks" -type d -name "*.framework" | while read -r fw; do
+find "$APP/Frameworks" -name "*.framework" | while read -r fw; do
     NAME="$(basename "$fw" .framework)"
     if [ -f "$fw/$NAME" ]; then
         codesign -f -s "$IDENTITY" --timestamp=none --entitlements "$ENTS" "$fw/$NAME"
     fi
 done
-find "$APP/Frameworks" -name "*.dylib" -exec codesign -f -s "$IDENTITY" --entitlements "$ENTS" {} \;
+# Swift ランタイムは Xcode の export と同じく entitlements なし・セキュアタイムスタンプ付きで署名する
+find "$APP/Frameworks" -name 'libswift*.dylib' -exec codesign -f -s "$IDENTITY" --timestamp {} \;
+find "$APP/Frameworks" -name "*.dylib" ! -name 'libswift*.dylib' -exec codesign -f -s "$IDENTITY" --timestamp=none --entitlements "$ENTS" {} \;
 if [ "${KO_KEEP_PLUGINS:-0}" = "1" ]; then
     find "$APP/PlugIns" -maxdepth 1 -name "*.appex" 2>/dev/null | while read -r ext; do
         codesign -f -s "$IDENTITY" --entitlements "$ENTS" "$ext"
@@ -170,8 +172,8 @@ echo "== sign bundle"
 codesign -f -s "$IDENTITY" --entitlements "$ENTS" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 
-# SwiftSupport の libs は Frameworks 側と同一ファイル（cdhash 一致）でなければ 90429 になる。
-# 署名後の Frameworks から上書きコピーして一致させる。
+# SwiftSupport は Apple 署名済みのまま残す（Xcode の export と同じで Frameworks 側とは別物）。
+# Frameworks 側の libswift は上で自チーム署名済み。両方に存在することを確認する。
 if [ -d "$WORK/SwiftSupport/iphoneos" ]; then
     for s in "$WORK/SwiftSupport/iphoneos"/*.dylib; do
         [ -e "$s" ] || continue
@@ -181,15 +183,9 @@ if [ -d "$WORK/SwiftSupport/iphoneos" ]; then
             echo "!! $name が Frameworks にありません"
             exit 1
         fi
-        cp -p "$f" "$s"
-        a="$(codesign -dvvv "$s" 2>&1 | sed -n 's/^CDHash=//p')"
-        b="$(codesign -dvvv "$f" 2>&1 | sed -n 's/^CDHash=//p')"
-        if [ -z "$a" ] || [ "$a" != "$b" ]; then
-            echo "!! $name: SwiftSupport と Frameworks の cdhash が一致しません"
-            exit 1
-        fi
+        codesign --verify --strict "$f"
     done
-    echo "   SwiftSupport matches Frameworks ($( /bin/ls "$WORK/SwiftSupport/iphoneos" | wc -l | tr -d ' ' ) libs)"
+    echo "   SwiftSupport and Frameworks both contain $( /bin/ls "$WORK/SwiftSupport/iphoneos" | wc -l | tr -d ' ' ) swift libs"
 fi
 
 echo "== entitlement summary"
