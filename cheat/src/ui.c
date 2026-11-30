@@ -19,6 +19,8 @@ ko_shared_t ko_sh;
 static id g_window;
 static id g_root;
 static id g_link;
+static id g_target;
+static void ko_setup(id self, SEL _cmd);
 static int g_built;
 
 static CGRect g_panel = { { 12, 80 }, { 300, 0 } };
@@ -900,20 +902,45 @@ void ko_ui_start(void)
         linkClass = objc_getClass("KOLinkTarget");
     else {
         class_addMethod(linkClass, sel_registerName("koTick:"), (IMP)ko_link_tick, "v@:@");
+        class_addMethod(linkClass, sel_registerName("koSetup"), (IMP)ko_setup, "v@:");
         objc_registerClassPair(linkClass);
     }
     id target = objc_msgSend((id)linkClass, sel_registerName("alloc"));
     target = objc_msgSend(target, sel_registerName("init"));
 
+    /* display link はメインランループが回ってから（0.6 秒後）生成する。
+       dyld の初期化中に CADisplayLink / RunLoop を触ると abort することがある。 */
+    objc_msgSend(target, sel_registerName("retain"));
+    g_target = target;
+    ((void (*)(id, SEL, SEL, id, double))objc_msgSend)(
+        target, sel_registerName("performSelector:withObject:afterDelay:"),
+        sel_registerName("koSetup"), nil, 0.6);
+}
+
+static void ko_setup(id self, SEL _cmd)
+{
+    (void)_cmd;
+    if (g_link)
+        return;
+
     g_link = ((id (*)(id, SEL, id, SEL))objc_msgSend)((id)objc_getClass("CADisplayLink"),
-                                                     sel_registerName("displayLinkWithTarget:selector:"),
-                                                     target, sel_registerName("koTick:"));
+                                                      sel_registerName("displayLinkWithTarget:selector:"),
+                                                      g_target, sel_registerName("koTick:"));
     if (!g_link)
+        return;
+
+    id loop = objc_msgSend((id)objc_getClass("NSRunLoop"), sel_registerName("mainRunLoop"));
+    if (!loop)
         return;
     id mode = nil;
     const void *const *modeSym = (const void *const *)dlsym((void *)-2, "NSDefaultRunLoopMode");
     if (modeSym && *modeSym)
         mode = (id)*modeSym;
-    objc_msgSend(g_link, sel_registerName("addToRunLoop:forMode:"),
-                 objc_msgSend((id)objc_getClass("NSRunLoop"), sel_registerName("mainRunLoop")), mode);
+    if (!mode)
+        mode = objc_msgSend(loop, sel_registerName("currentMode"));
+    if (!mode) {
+        objc_msgSend(g_link, sel_registerName("addToRunLoop:forMode:"), loop, loop);
+        return;
+    }
+    objc_msgSend(g_link, sel_registerName("addToRunLoop:forMode:"), loop, mode);
 }
