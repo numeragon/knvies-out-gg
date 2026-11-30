@@ -10,10 +10,20 @@
 
 #define KO_MAX_HOOKS 24
 
-__attribute__((used, aligned(16), section("__TEXT,__khook,regular,pure_instructions")))
-static uint8_t ko_hook_pool[KO_MAX_HOOKS * 48];
-
+/* トランポリンは書き込み可能な無名メモリに置く（__TEXT の TXM 制約を避ける） */
+static uint8_t ko_hook_static[KO_MAX_HOOKS * 48];
+static uint8_t *g_pool;
 static size_t ko_pool_used;
+
+static uint8_t *ko_pool(void)
+{
+    if (!g_pool) {
+        void *m = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC,
+                       MAP_PRIVATE | MAP_ANON, -1, 0);
+        g_pool = (m && m != (void *)-1) ? (uint8_t *)m : ko_hook_static;
+    }
+    return g_pool;
+}
 
 extern void _sys_icache_invalidate(void *start, size_t len);
 
@@ -24,16 +34,29 @@ static uint32_t ko_hk_rd32(const void *p)
     return w;
 }
 
+
+/* TXM 環境では mprotect だけでは __TEXT が書けない。VM_PROT_COPY 付きの
+   mach_vm_protect でプライベートコピーを強制してから書く。 */
+static int ko_make_writable(void *addr, size_t len)
+{
+    uintptr_t page = (uintptr_t)addr & ~(uintptr_t)0xFFF;
+    size_t size = (((uintptr_t)addr + len) - page + 0xFFF) & ~(uintptr_t)0xFFF;
+    mach_vm_protect(mach_task_self_, (unsigned long long)page, (unsigned long long)size, 0,
+                    KO_VM_PROT_READ | KO_VM_PROT_WRITE | KO_VM_PROT_COPY | KO_VM_PROT_EXECUTE);
+    mprotect((void *)page, size, PROT_READ | PROT_WRITE | PROT_EXEC);
+    return 1;
+}
+
 int ko_hook_install(void *target, void *replacement, void **tramp_out)
 {
     uint8_t *fn = (uint8_t *)target;
-    if (!fn || ko_pool_used + 48 > sizeof(ko_hook_pool))
+    if (!fn || ko_pool_used + 48 > sizeof(ko_hook_static))
         return 0;
 
     if (ko_hk_rd32(fn) == 0xD503237Fu) /* keep pacibsp inside the trampoline */
         fn += 4;
 
-    uint8_t *tramp = ko_hook_pool + ko_pool_used;
+    uint8_t *tramp = ko_pool() + ko_pool_used;
     ko_pool_used += 48;
 
     memcpy(tramp, fn, 16);
@@ -44,11 +67,8 @@ int ko_hook_install(void *target, void *replacement, void **tramp_out)
     uintptr_t cont = (uintptr_t)fn + 16;
     memcpy(tramp + 24, &cont, 8);
 
-    if (mprotect((void *)((uintptr_t)fn & ~(uintptr_t)0xFFF), 0x1000,
-                 PROT_READ | PROT_WRITE | PROT_EXEC) != 0)
-        return 0;
-    mprotect((void *)((uintptr_t)tramp & ~(uintptr_t)0xFFF), 0x1000,
-             PROT_READ | PROT_WRITE | PROT_EXEC);
+    ko_make_writable(fn, 16);
+    ko_make_writable(tramp, 32);
 
     uint8_t patch[16];
     memcpy(patch, &ldr, 4);

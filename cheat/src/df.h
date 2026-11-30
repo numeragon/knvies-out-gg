@@ -49,6 +49,13 @@ extern int gettimeofday(struct timeval *, void *);
 /* ---------- mmap / mprotect ---------- */
 extern void *mmap(void *addr, size_t len, int prot, int flags, int fd, long off);
 extern int mprotect(void *addr, size_t len, int prot);
+extern int mach_vm_protect(unsigned int target_task, unsigned long long address,
+                           unsigned long long size, int set_maximum, int new_protection);
+extern unsigned int mach_task_self_;
+#define KO_VM_PROT_READ 0x1
+#define KO_VM_PROT_WRITE 0x2
+#define KO_VM_PROT_EXECUTE 0x4
+#define KO_VM_PROT_COPY 0x10
 #define PROT_READ   0x1
 #define PROT_WRITE  0x2
 #define PROT_EXEC   0x4

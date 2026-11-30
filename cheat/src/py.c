@@ -422,14 +422,16 @@ void ko_py_install_hook(void)
     uintptr_t cont = (uintptr_t)fn + 16;
     memcpy(ko_patch_block + 24, &cont, 8);
 
-    if (mprotect((void *)((uintptr_t)fn & ~(uintptr_t)0xFFF), 0x2000,
-                 PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
-        ko_sh.cfg.py_state = 2;
-        ko_set_log("mprotect failed");
-        return;
+    {
+        uintptr_t page = (uintptr_t)fn & ~(uintptr_t)0xFFF;
+        mach_vm_protect(mach_task_self_, (unsigned long long)page, 0x2000, 0,
+                        KO_VM_PROT_READ | KO_VM_PROT_WRITE | KO_VM_PROT_COPY | KO_VM_PROT_EXECUTE);
+        mprotect((void *)page, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC);
+        page = (uintptr_t)ko_patch_block & ~(uintptr_t)0xFFF;
+        mach_vm_protect(mach_task_self_, (unsigned long long)page, 0x2000, 0,
+                        KO_VM_PROT_READ | KO_VM_PROT_WRITE | KO_VM_PROT_COPY | KO_VM_PROT_EXECUTE);
+        mprotect((void *)page, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC);
     }
-    mprotect((void *)((uintptr_t)ko_patch_block & ~(uintptr_t)0xFFF), 0x2000,
-             PROT_READ | PROT_WRITE | PROT_EXEC);
 
     uint8_t patch[16];
     memcpy(patch, &ldr, 4);
