@@ -1,48 +1,44 @@
-対チートの検出経路を潰してアカウント停止を避けるための仕組みをまとめます。
-完全な回避は原理的に不可能なので、**検出されやすい順**に対策を並べています。
+# ステルス / アンチチート対策
 
-## 1. 実装済みの偽装（既定 ON）
+再署名したバンドルは NetEase のアンチチートに検出され、ゲストログイン後に永久停止されます
+（**dylib を注入しない純粋な再署名のみでも停止**することを実測済み）。
+そのため「元アプリとの差分を消す」＋「残った差分を偽装する」方針で対処します。
 
-`cheat/src/cloak.c` が以下を偽装します。メニュー `MISC` の **Stealth** で OFF にできます。
+## 層（メニュー MISC から個別に ON/OFF 可／`Stealth` が全体スイッチ）
 
-| 検出経路 | 対策 |
+| 層 | 内容 |
 | --- | --- |
-| `_dyld_image_count` / `_dyld_get_image_name` / `_dyld_get_image_header` / `_dyld_get_image_vmaddr_slide` | 自 dylib をイメージ一覧から除外（インデックス詰め直し、`__dyld_*` 版も同時にフック） |
-| `dladdr()` | 自 dylib のアドレスはメイン実行ファイル扱い |
-| `stat` / `lstat` / `fstatat` / `access` / `open` / `openat` / `fopen` | 自 dylib と設定ファイルを ENOENT |
-| `readdir` / `NSFileManager` の一覧・存在・属性 | `Frameworks` の一覧から自 dylib を除去 |
-| `read` / `pread` / `fread` / `memcpy` / `memmove` / `memcmp` | 実行ファイル先頭の**変更前ヘッダ**を返す |
-| 同上 | フックで書き換えた関数の先頭 16 バイトを元の命令で返す |
+| `Cloak files` | 自 dylib / framework / 設定ファイルをファイルシステムから隠す（`stat`/`open`/`fopen`/`access` = ENOENT、`readdir`・`NSFileManager` 一覧から除外） |
+| `Cloak bundle id` | `NSBundle.bundleIdentifier` / `objectForInfoDictionaryKey:` が `com.netease.ko` を返す。`Info.plist` の内容も改変前のバイト列で返す |
+| `Cloak hashes` | `__TEXT` 先頭ヘッダとフック済みコードのハッシュ入力を元バイトに修復（`memcpy`/`memcmp`/`read`/`pread`/`fread`/`CC_MD5`/`CC_SHA1`/`CC_SHA256`/`CC_SHA512`/`CCDigest`） |
+| `Stealth`（親） | 自イメージを dyld 一覧・`dladdr`・`proc_regionfilename` から除外 |
 
-スナップショットは起動時に実ファイルから生成し、注入した `LC_LOAD_DYLIB` を除去して
-整合の取れた元ヘッダを再構成します（オフライン検証で差分 0）。注入はヘッダ余白への
-上書きなので **ファイルサイズ・セクション配置は元と同一**（差分はヘッダ 34 バイトのみ）。
+ハッシュ修復は「注入した `LC_LOAD_DYLIB` を消す」「暗号情報と `__TEXT.maxprot` を元値へ戻す」
+まで行うため、`__TEXT` のハッシュは**改変前のバイナリと完全一致**します
+（オフライン検証で差分 0 バイト）。ファイルサイズも元と同一です。
 
-## 2. チーム ID 偽装
+## 元アプリとの差分を減らす（ビルド時）
 
-`MISC` → **Team id spoof**。自プレイヤーと `team_id` / `camp` / `group` 等を持つ
-ゲームオブジェクトの値を書き換えます（0.25 秒ごとに再適用、`Randomise` で定期再抽選）。
-ESP の味方判定は偽装前の実値を使うため色分けは崩れません。
+- `PlugIns`（通知・ウィジェット拡張）を残し、拡張ごとの App ID / プロファイルで署名
+  （secret `PROFILE_NSE` / `PROFILE_VW` / `PROFILE_VWI` が揃うと自動で有効）
+- `Game` と `Info.plist` の mtime を固定値に揃える
+- `Info.plist` の改変はバンドル ID・ビルド番号・最低 iOS・Files 共有のみ
+- バンドル ID の変更は不可避（App Store Connect は Bundle ID が全球一意）ため実行時に偽装する
 
-## 3. 運用で効くこと
+## Trace（検出経路の実測）
 
-- **新規アカウントで検証**する。BAN 履歴は戻りません。
-- まず **ESP のみ**で数試合（通信を一切変えないので最も安全）。
-- Aimbot を使うなら **Smooth 3〜5 / Humanize 1〜2 / 反応遅延 100〜200ms** で人の動きに寄せる。
-- 撃ち合いの瞬間だけ AIM を ON にする運用も有効（常時吸い付きは軌跡が不自然）。
-- FOV は 120 前後まで。600 まで開くと画面端へ飛ぶ動きが目立つ。
+メニューの `Trace log` を ON（またはワークフロー入力 `trace: true`）で起動すると、
+アンチチートが触った API とファイルを `Documents/kotrace.log` に記録します
+（呼び出し元イメージ名つき・重複除去）。
 
-## 4. 残る弱点
+取得: Files アプリ →「この iPhone 内」→ Knives Out → `kotrace.log` を共有。
+`UIFileSharingEnabled` を付けているので表示されます。
 
-- **署名**が自分（開発/配布証明書）のもの。チーム ID 照合までされると不一致で、
-  その場合は `embedded.mobileprovision` の偽装が必要。
-- `mmap` したページを自前ループでハッシュ化されると `memcpy` フックが効かない
-  （`NSData` 経由の読み出しなら概ね効く）。
-- サーバー側の統計的判定（命中率・反応時間）はクライアント偽装では隠せない。
+記録対象: ファイル API、`NSFileManager`、CommonCrypto ハッシュ、`csops`、
+`_dyld_*`、`dladdr`、`NSBundle` 照会。
 
-## 5. 切り分け
+## 既知の限界
 
-Stealth を ON にして起動直後に落ちる／ファイルが読めない場合は、
-メニューで **Stealth を OFF** にして再現するか確認してください。
-OFF で直るなら偽装フックの副作用です。原因の切り分けは `ko_sh.log` と
-`MISC` のログ表示を使ってください。
+- 署名は自チームの証明書。`csops` の CDHash / TeamID をサーバーが照合する場合は別途偽装が必要
+- 拡張を残す場合、拡張側から見た親アプリの ID も偽装対象（NSBundle フックはプロセス内のみ）
+- 一度 BAN されたゲストは再利用不可。検証は毎回新規ゲストで行う

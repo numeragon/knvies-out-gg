@@ -107,6 +107,20 @@ powershell -ExecutionPolicy Bypass -File tools/ci/prepare-asc-key.ps1 `
 > キーは最大 50 個。ロールは App Manager 以上が必要です。
 > 漏れたら失効させ、新しいキーで secret を差し替えてください。
 
+
+### 2-4. `PROFILE_NSE` / `PROFILE_VW` / `PROFILE_VWI`（拡張用・任意だが推奨）
+
+元アプリの PlugIns（通知・ウィジェット拡張）を残すと再署名の差分が減ります。3 つ揃うと自動で有効化されます。
+
+1. Identifiers で次の 3 つの App ID を登録（本体と同じチーム）
+   - `<本体ID>.NSE`（Notification Service Extension）
+   - `<本体ID>.VW`（VisionWidgetExtension）
+   - `<本体ID>.VWI`（VisionWidgetIntent）
+2. それぞれ **Distribution → App Store** プロファイルを作成し、本体と同じ配布証明書を選択
+3. base64 にして secret へ（作り方は 2-2 と同じ）
+
+未設定でもビルドは通ります（その場合 PlugIns は削除されます）。
+
 ## 3. ローカルでの事前確認（macOS・推奨）
 
 ```bash
