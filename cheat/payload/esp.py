@@ -70,6 +70,10 @@ class _Cfg(ctypes.Structure):
         ("team_reroll", ctypes.c_int32),
         ("tab", ctypes.c_int32),
         ("hook_on", ctypes.c_int32),
+        ("cloak_files", ctypes.c_int32),
+        ("cloak_id", ctypes.c_int32),
+        ("cloak_hash", ctypes.c_int32),
+        ("trace", ctypes.c_int32),
     ]
 
 

@@ -56,8 +56,46 @@ cp "$ENTSRC" "$WORK/ents-original.plist"
 rm -f "$APP/archived-expanded-entitlements.xcent"
 
 echo "== plugins"
-rm -rf "$APP/PlugIns"
-echo "   removed PlugIns"
+if [ -n "${PROFILE_NSE:-}" ] && [ -n "${PROFILE_VW:-}" ] && [ -n "${PROFILE_VWI:-}" ]; then
+    KO_KEEP_PLUGINS=1
+fi
+if [ "${KO_KEEP_PLUGINS:-0}" = "1" ]; then
+    echo "   keeping PlugIns"
+else
+    rm -rf "$APP/PlugIns"
+    echo "   removed PlugIns"
+fi
+
+make_appex_ents() {
+    local ext="$1" suffix="$2" prof="$3"
+    local ents="$WORK/appex_ents.plist"
+    security cms -D -i "$prof" > "$WORK/appex.plist"
+    /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$WORK/appex.plist" > "$ents"
+    local id="$TEAM.$BUNDLE.$suffix"
+    /usr/libexec/PlistBuddy -c "Set :application-identifier $id" "$ents"
+    /usr/libexec/PlistBuddy -c "Set :com.apple.developer.team-identifier $TEAM" "$ents"
+    /usr/libexec/PlistBuddy -c "Delete :keychain-access-groups" "$ents" 2>/dev/null || true
+    /usr/libexec/PlistBuddy -c "Add :keychain-access-groups array" "$ents"
+    /usr/libexec/PlistBuddy -c "Add :keychain-access-groups:0 string $id" "$ents"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $id" "$ext/Info.plist"
+    cp "$prof" "$ext/embedded.mobileprovision"
+    printf '%s' "$ents"
+}
+
+sign_appex() {
+    local ext="$APP/PlugIns/$1"
+    [ -d "$ext" ] || return 0
+    local e
+    e="$(make_appex_ents "$ext" "$2" "$3")"
+    echo "   appex $1 -> $TEAM.$BUNDLE.$2"
+    codesign -f -s "$IDENTITY" --timestamp=none --entitlements "$e" "$ext"
+}
+
+if [ "${KO_KEEP_PLUGINS:-0}" = "1" ]; then
+    sign_appex NotificationServiceExtension NSE "$PROFILE_NSE"
+    sign_appex VisionWidgetExtension VW "$PROFILE_VW"
+    sign_appex VisionWidgetIntent VWI "$PROFILE_VWI"
+fi
 
 echo "== sign nested binaries first"
 if [ -f "$APP/Frameworks/KnivesOverlay.framework/KnivesOverlay.dylib" ]; then
@@ -72,6 +110,7 @@ find "$APP/Frameworks" -type d -name "*.framework" | while read -r fw; do
     fi
 done
 find "$APP/Frameworks" -name "*.dylib" -exec codesign -f -s "$IDENTITY" --timestamp=none --entitlements "$ENTS" {} \;
+# appex は下の plugins 節で署名
 
 echo "== sign bundle"
 codesign -f -s "$IDENTITY" --entitlements "$ENTS" "$APP"

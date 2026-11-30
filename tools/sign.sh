@@ -94,12 +94,33 @@ cp "$ENTSRC" "$ENTS"
 rm -f "$APP/archived-expanded-entitlements.xcent"
 
 echo "== plugins"
+# 拡張ごとのプロファイルが 3 つ揃っていれば残す（元アプリとの差分を減らす）
+if [ -n "${PROFILE_NSE:-}" ] && [ -n "${PROFILE_VW:-}" ] && [ -n "${PROFILE_VWI:-}" ]; then
+    KO_KEEP_PLUGINS=1
+fi
 if [ "${KO_KEEP_PLUGINS:-0}" = "1" ]; then
-    echo "   keeping PlugIns (per-extension profiles required)"
+    echo "   keeping PlugIns"
 else
     rm -rf "$APP/PlugIns"
     echo "   removed PlugIns"
 fi
+
+# appex 1 つ分の entitlements を作り、バンドル ID を <app>.<suffix> に付け替える
+make_appex_ents() {
+    local ext="$1" suffix="$2" prof="$3"
+    local ents="$WORK/appex_ents.plist"
+    security cms -D -i "$prof" > "$WORK/appex.plist"
+    /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$WORK/appex.plist" > "$ents"
+    local id="$TEAM.$BUNDLE.$suffix"
+    /usr/libexec/PlistBuddy -c "Set :application-identifier $id" "$ents"
+    /usr/libexec/PlistBuddy -c "Set :com.apple.developer.team-identifier $TEAM" "$ents"
+    /usr/libexec/PlistBuddy -c "Delete :keychain-access-groups" "$ents" 2>/dev/null || true
+    /usr/libexec/PlistBuddy -c "Add :keychain-access-groups array" "$ents"
+    /usr/libexec/PlistBuddy -c "Add :keychain-access-groups:0 string $id" "$ents"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $id" "$ext/Info.plist"
+    cp "$prof" "$ext/embedded.mobileprovision"
+    printf '%s' "$ents"
+}
 
 echo "== swift support"
 # App Store は Swift 成果物に SwiftSupport/ と Frameworks/ の両方への同梱を要求する
@@ -168,9 +189,17 @@ done
 find "$APP/Frameworks" -name 'libswift*.dylib' -exec codesign -f -s "$IDENTITY" --timestamp {} \;
 find "$APP/Frameworks" -name "*.dylib" ! -name 'libswift*.dylib' -exec codesign -f -s "$IDENTITY" --timestamp=none --entitlements "$ENTS" {} \;
 if [ "${KO_KEEP_PLUGINS:-0}" = "1" ]; then
-    find "$APP/PlugIns" -maxdepth 1 -name "*.appex" 2>/dev/null | while read -r ext; do
-        codesign -f -s "$IDENTITY" --entitlements "$ENTS" "$ext"
-    done
+    sign_appex() {
+        local ext="$APP/PlugIns/$1"
+        [ -d "$ext" ] || return 0
+        local e
+        e="$(make_appex_ents "$ext" "$2" "$3")"
+        echo "   appex $1 -> $TEAM.$BUNDLE.$2"
+        codesign -f -s "$IDENTITY" --timestamp=none --entitlements "$e" "$ext"
+    }
+    sign_appex NotificationServiceExtension NSE "$PROFILE_NSE"
+    sign_appex VisionWidgetExtension VW "$PROFILE_VW"
+    sign_appex VisionWidgetIntent VWI "$PROFILE_VWI"
 fi
 
 echo "== sign bundle"

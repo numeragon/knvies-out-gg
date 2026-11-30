@@ -20,6 +20,10 @@ on:
         description: 注入せずに署名だけ行う（切り分け用）
         type: boolean
         default: false
+      trace:
+        description: 検出経路のトレースログを有効化（診断用）
+        type: boolean
+        default: false
       skip_upload:
         description: 署名検証だけ行いアップロードしない
         type: boolean
@@ -201,8 +205,15 @@ jobs:
           fi
 
       - name: Build archive and export IPA
+        env:
+          B64_NSE: ${{ secrets.PROFILE_NSE }}
+          B64_VW: ${{ secrets.PROFILE_VW }}
+          B64_VWI: ${{ secrets.PROFILE_VWI }}
         run: |
           set -euo pipefail
+          if [ -n "${B64_NSE:-}" ]; then echo "$B64_NSE" | base64 --decode > "$RUNNER_TEMP/nse.mobileprovision"; export PROFILE_NSE="$RUNNER_TEMP/nse.mobileprovision"; fi
+          if [ -n "${B64_VW:-}" ]; then echo "$B64_VW" | base64 --decode > "$RUNNER_TEMP/vw.mobileprovision"; export PROFILE_VW="$RUNNER_TEMP/vw.mobileprovision"; fi
+          if [ -n "${B64_VWI:-}" ]; then echo "$B64_VWI" | base64 --decode > "$RUNNER_TEMP/vwi.mobileprovision"; export PROFILE_VWI="$RUNNER_TEMP/vwi.mobileprovision"; fi
           PAY="$RUNNER_TEMP/archive-payload"
           rm -rf "$PAY"; mkdir -p "$PAY"
           unzip -q "$RUNNER_TEMP/unsigned.ipa" -d "$PAY"

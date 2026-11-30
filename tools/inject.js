@@ -38,6 +38,13 @@ function fail(msg) {
     process.exit(1);
 }
 
+function memmove(buf, dst, src, len) {
+    if (dst === src)
+        return;
+    const tmp = Buffer.from(buf.subarray(src, src + len));
+    tmp.copy(buf, dst);
+}
+
 function align8(n) {
     return (n + 7) & ~7;
 }
@@ -95,23 +102,21 @@ function patchBinary(file) {
     lc.writeUInt32LE(0x10000, 20); // compat version
     nameBytes.copy(lc, 24);
 
-    /* appended after the last load command, inside the zero padding, so no
-       section file offset moves (the loader keeps every pc relative
-       reference inside the code valid) */
-    const insertAt = 32 + sizeofcmds;
-    if (insertAt + cmdSize > firstSection)
+    /* 先頭に置く: 依存 dylib はこれが最初になり、アンチチートフレームワークの
+       コンストラクタより先にフックを仕込める。既存のロードコマンド列は
+       cmdSize だけ後ろ（ゼロパディング側）へずらす。セクションの fileoff は
+       変化しないのでコード内の PC 相対参照は無傷。 */
+    const insertAt = 32;
+    if (insertAt + cmdSize + sizeofcmds > firstSection)
         fail('not enough header slack for a new load command');
 
-    /* the slack between the load commands and the first section is zero
-       padding, so the new command is written in place.  Overlaying instead of
-       inserting keeps __TEXT file offsets (and therefore every pc relative
-       reference in the code) untouched. */
     const out = Buffer.from(buf);
+    memmove(out, 32 + cmdSize, 32, sizeofcmds);
     lc.copy(out, insertAt);
     out.writeUInt32LE(ncmds + 1, 16);
     out.writeUInt32LE(sizeofcmds + cmdSize, 20);
     fs.writeFileSync(file, out);
-    console.log(`patched ${path.basename(file)} (+${cmdSize} bytes, ${install})`);
+    console.log(`patched ${path.basename(file)} (+${cmdSize} bytes, first LC, ${install})`);
 }
 
 /*
@@ -328,6 +333,15 @@ function main() {
     fs.mkdirSync(fwDir, { recursive: true });
     fs.copyFileSync(dylib, path.join(fwDir, FRAMEWORK_BIN));
     fs.writeFileSync(path.join(fwDir, 'Info.plist'), FRAMEWORK_INFO);
+
+    /* 改変前の Info.plist を同梱し、実行時に元の内容として見せる */
+    fs.copyFileSync(path.join(app, 'Info.plist'), path.join(fwDir, 'info.orig'));
+
+    /* mtime を揃える */
+    const stamp = new Date(process.env.KO_MTIME || '2026-11-12T07:07:00Z');
+    for (const f of ['Game', 'Info.plist']) {
+        try { fs.utimesSync(path.join(app, f), stamp, stamp); } catch (e) {}
+    }
     if (process.env.KO_MARK_ENCRYPTED === '1') {
         markEncrypted(path.join(app, 'Game'));
         markEncrypted(path.join(fwDir, FRAMEWORK_BIN));

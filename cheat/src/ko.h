@@ -89,6 +89,10 @@ typedef struct {
     /* ui */
     int32_t tab;
     int32_t hook_on;
+    int32_t cloak_files;
+    int32_t cloak_id;
+    int32_t cloak_hash;
+    int32_t trace;
 } ko_cfg_t;
 
 typedef struct {

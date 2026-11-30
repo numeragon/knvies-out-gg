@@ -23,6 +23,12 @@ extern long read(int, void *, size_t);
 extern long ftell(void *);
 extern IMP method_getImplementation(void *m);
 extern int *__error(void);
+extern long write(int, const void *, size_t);
+extern int getpid(void);
+extern void *NSHomeDirectory(void);
+extern char *strncat(char *, const char *, size_t);
+extern char *strstr(const char *, const char *);
+extern long strtol(const char *, char **, int);
 
 static void errno_set(int v)
 {
@@ -40,6 +46,18 @@ static uintptr_t g_main_base;
 static uint8_t *g_snapshot;      /* original first KO_HDR_WINDOW bytes */
 static int g_ready;
 static int g_installed;
+
+static uint8_t *g_plist;
+static size_t g_plist_len;
+static int ko_files(void);
+static int ko_hash(void);
+static int ko_id(void);
+static void ko_trace_path(const char *api, const char *path);
+static int ko_is_plist(const char *path);
+static long long g_plist_len_sz(void);
+static unsigned g_crypt_orig[6];
+static int g_crypt_have;
+typedef struct { const char *dli_fname; void *dli_fbase; const char *dli_sname; void *dli_saddr; } ko_dl_info;
 static __thread int g_guard;
 
 /* patched code we want to look pristine */
@@ -78,8 +96,12 @@ static int ko_hidden_path(const char *path)
 {
     if (!g_ready || !path)
         return 0;
+    if (!ko_files())
+        return 0;
     const char *base = ko_base_name(path);
     if (ko_suffix(base, "KnivesOverlay.dylib"))
+        return 1;
+    if (ko_suffix(base, "KnivesOverlay.framework") || strstr(path, "KnivesOverlay.framework"))
         return 1;
     if (ko_suffix(base, "koverlay.cfg"))
         return 1;
@@ -159,15 +181,17 @@ static int ko_any_instrumented(const void *p, size_t n)
 static struct {
     int fd;
     uint32_t off;
+    int kind; /* 1 = instrumented file, 2 = Info.plist */
 } g_fds[KO_MAX_FD];
 static int g_fd_next;
 
-static void ko_fd_track(int fd)
+static void ko_fd_track(int fd, int kind)
 {
     /* overwrite the oldest slot */
     int slot = g_fd_next++ % KO_MAX_FD;
     g_fds[slot].fd = fd;
     g_fds[slot].off = 0;
+    g_fds[slot].kind = kind;
 }
 
 static int ko_fd_find(int fd)
@@ -181,8 +205,10 @@ static int ko_fd_find(int fd)
 static void ko_fd_forget(int fd)
 {
     int i = ko_fd_find(fd);
-    if (i >= 0)
+    if (i >= 0) {
         g_fds[i].fd = -1;
+        g_fds[i].kind = 0;
+    }
 }
 
 /* ---------- libc hooks ---------- */
@@ -209,8 +235,15 @@ static void *(*o_memmove)(void *, const void *, size_t);
 
 static int ko_stat(const char *path, void *st)
 {
-    if (!ko_on())
-        return o_stat(path, st);
+    ko_trace_path("stat", path);
+    if (ko_is_plist(path) && st) {
+        int r = o_stat(path, st);
+        if (r == 0 && g_plist) {
+            long long sz = (long long)g_plist_len;
+            memcpy((uint8_t *)st + 96, &sz, sizeof(sz));
+        }
+        return r;
+    }
     if (ko_hidden_path(path)) {
         errno_set(2); /* ENOENT */
         return -1;
@@ -220,8 +253,13 @@ static int ko_stat(const char *path, void *st)
 
 static int ko_lstat(const char *path, void *st)
 {
-    if (!ko_on())
-        return o_lstat(path, st);
+    ko_trace_path("lstat", path);
+    if (ko_is_plist(path) && st) {
+        int r = o_lstat(path, st);
+        if (r == 0 && g_plist)
+            { long long sz = (long long)g_plist_len; memcpy((uint8_t *)st + 96, &sz, sizeof(sz)); }
+        return r;
+    }
     if (ko_hidden_path(path)) {
         errno_set(2);
         return -1;
@@ -231,8 +269,13 @@ static int ko_lstat(const char *path, void *st)
 
 static int ko_fstatat(int fd, const char *path, void *st, int flags)
 {
-    if (!ko_on())
-        return ((int (*)(int, const char *, void *, int))o_fstatat)(fd, path, st, flags);
+    ko_trace_path("fstatat", path);
+    if (ko_is_plist(path) && st) {
+        int r = ((int (*)(int, const char *, void *, int))o_fstatat)(fd, path, st, flags);
+        if (r == 0 && g_plist)
+            { long long sz = (long long)g_plist_len; memcpy((uint8_t *)st + 96, &sz, sizeof(sz)); }
+        return r;
+    }
     if (ko_hidden_path(path)) {
         errno_set(2);
         return -1;
@@ -242,7 +285,8 @@ static int ko_fstatat(int fd, const char *path, void *st, int flags)
 
 static int ko_access(const char *path, int mode)
 {
-    if (!ko_on())
+    ko_trace_path("access", path);
+    if (!ko_files())
         return o_access(path, mode);
     if (ko_hidden_path(path)) {
         errno_set(2);
@@ -253,14 +297,17 @@ static int ko_access(const char *path, int mode)
 
 static int ko_open(const char *path, int flags, int mode)
 {
-    if (ko_on() && ko_hidden_path(path)) {
+    ko_trace_path("open", path);
+    if (ko_hidden_path(path)) {
         errno_set(2);
         return -1;
     }
     int fd = o_open(path, flags, mode);
     if (fd >= 0) {
-        if (ko_instrumented(path))
-            ko_fd_track(fd);
+        if (ko_is_plist(path))
+            ko_fd_track(fd, 2);
+        else if (ko_instrumented(path))
+            ko_fd_track(fd, 1);
         else
             ko_fd_forget(fd);
     }
@@ -269,14 +316,17 @@ static int ko_open(const char *path, int flags, int mode)
 
 static int ko_openat(int dirfd, const char *path, int flags, int mode)
 {
-    if (ko_on() && ko_hidden_path(path)) {
+    ko_trace_path("openat", path);
+    if (ko_hidden_path(path)) {
         errno_set(2);
         return -1;
     }
     int fd = o_openat(dirfd, path, flags, mode);
     if (fd >= 0) {
-        if (ko_instrumented(path))
-            ko_fd_track(fd);
+        if (ko_is_plist(path))
+            ko_fd_track(fd, 2);
+        else if (ko_instrumented(path))
+            ko_fd_track(fd, 1);
         else
             ko_fd_forget(fd);
     }
@@ -285,13 +335,16 @@ static int ko_openat(int dirfd, const char *path, int flags, int mode)
 
 static void *ko_fopen(const char *path, const char *mode)
 {
-    if (ko_on() && ko_hidden_path(path)) {
+    ko_trace_path("fopen", path);
+    if (ko_hidden_path(path)) {
         errno_set(2);
         return NULL;
     }
     void *f = o_fopen(path, mode);
-    if (f && ko_instrumented(path))
-        ko_fd_track(0x40000000 | (int)(uintptr_t)f);
+    if (f && ko_is_plist(path))
+        ko_fd_track(0x40000000 | (int)(uintptr_t)f, 2);
+    else if (f && ko_instrumented(path))
+        ko_fd_track(0x40000000 | (int)(uintptr_t)f, 1);
     return f;
 }
 
@@ -301,8 +354,17 @@ static long ko_read(int fd, void *buf, size_t n)
     uint32_t off = slot >= 0 ? g_fds[slot].off : 0;
     long r = o_read(fd, buf, n);
     if (r > 0 && slot >= 0) {
-        if (ko_on())
+        if (g_fds[slot].kind == 2 && g_plist) {
+            size_t cnt = (size_t)r;
+            if (off >= g_plist_len)
+                cnt = 0;
+            else if (off + cnt > g_plist_len)
+                cnt = g_plist_len - off;
+            if (cnt)
+                memcpy(buf, g_plist + off, cnt);
+        } else if (ko_hash() || ko_files()) {
             ko_snap_into(off, buf, (size_t)r);
+        }
         g_fds[slot].off = off + (uint32_t)r;
     }
     return r;
@@ -311,8 +373,20 @@ static long ko_read(int fd, void *buf, size_t n)
 static long ko_pread(int fd, void *buf, size_t n, long long off)
 {
     long r = o_pread(fd, buf, n, off);
-    if (r > 0 && ko_on() && off >= 0)
-        ko_snap_into((uint64_t)off, buf, (size_t)r);
+    int slot = ko_fd_find(fd);
+    if (r > 0 && off >= 0) {
+        if (slot >= 0 && g_fds[slot].kind == 2 && g_plist) {
+            size_t cnt = (size_t)r;
+            if ((uint64_t)off >= g_plist_len)
+                cnt = 0;
+            else if ((uint64_t)off + cnt > g_plist_len)
+                cnt = g_plist_len - (uint64_t)off;
+            if (cnt)
+                memcpy(buf, g_plist + off, cnt);
+        } else {
+            ko_snap_into((uint64_t)off, buf, (size_t)r);
+        }
+    }
     return r;
 }
 
@@ -321,14 +395,27 @@ static size_t ko_fread(void *ptr, size_t size, size_t nmemb, void *stream)
     long before = ftell(stream);
     size_t r = o_fread(ptr, size, nmemb, stream);
     int key = 0x40000000 | (int)(uintptr_t)stream;
-    if (r > 0 && ko_fd_find(key) >= 0 && before >= 0 && ko_on())
-        ko_snap_into((uint64_t)before, ptr, r * size);
+    int slot = ko_fd_find(key);
+    if (r > 0 && slot >= 0 && before >= 0) {
+        if (g_fds[slot].kind == 2 && g_plist) {
+            size_t want = r * size;
+            size_t cnt = want;
+            if ((uint64_t)before >= g_plist_len)
+                cnt = 0;
+            else if ((uint64_t)before + cnt > g_plist_len)
+                cnt = g_plist_len - (uint64_t)before;
+            if (cnt)
+                memcpy(ptr, g_plist + before, cnt);
+        } else {
+            ko_snap_into((uint64_t)before, ptr, r * size);
+        }
+    }
     return r;
 }
 
 static void *ko_memcpy(void *dst, const void *src, size_t n)
 {
-    if (g_guard || !ko_on() || !g_snapshot)
+    if (g_guard || !ko_hash() || !g_snapshot)
         return o_memcpy(dst, src, n);
     g_guard = 1;
     void *r = o_memcpy(dst, src, n);
@@ -340,7 +427,7 @@ static void *ko_memcpy(void *dst, const void *src, size_t n)
 
 static void *ko_memmove(void *dst, const void *src, size_t n)
 {
-    if (g_guard || !ko_on() || !g_snapshot)
+    if (g_guard || !ko_hash() || !g_snapshot)
         return o_memmove(dst, src, n);
     g_guard = 1;
     void *r = o_memmove(dst, src, n);
@@ -352,7 +439,7 @@ static void *ko_memmove(void *dst, const void *src, size_t n)
 
 static int ko_memcmp(const void *a, const void *b, size_t n)
 {
-    if (g_guard || !ko_on() || !g_snapshot || n == 0 || n > KO_HDR_WINDOW)
+    if (g_guard || !ko_hash() || !g_snapshot || n == 0 || n > KO_HDR_WINDOW)
         return o_memcmp(a, b, n);
     int a_in = ko_any_instrumented(a, n);
     int b_in = ko_any_instrumented(b, n);
@@ -421,13 +508,6 @@ static intptr_t ko_dyld_slide(uint32_t i)
 {
     return o_slide(ko_remap(i));
 }
-
-typedef struct {
-    const char *dli_fname;
-    void *dli_fbase;
-    const char *dli_sname;
-    void *dli_saddr;
-} ko_dl_info;
 
 static int ko_dladdr(const void *addr, ko_dl_info *info)
 {
@@ -518,6 +598,275 @@ static IMP ko_patch_method(const char *cls, const char *sel, IMP imp)
     return old;
 }
 
+
+/* ================= trace ================= */
+
+static int g_trace_fd = -2;
+static char g_trace_seen[512][48];
+static int g_trace_seen_n;
+
+static void ko_trace(const char *api, const char *detail)
+{
+    if (!ko_sh.cfg.trace)
+        return;
+
+    char key[48];
+    snprintf(key, sizeof(key), "%s|%.32s", api, detail ? detail : "");
+    for (int i = 0; i < g_trace_seen_n; i++)
+        if (strcmp(g_trace_seen[i], key) == 0)
+            return;
+    if (g_trace_seen_n >= 512)
+        return;
+    strncpy(g_trace_seen[g_trace_seen_n++], key, sizeof(key) - 1);
+
+    if (g_trace_fd == -2) {
+        char path[512];
+        const char *home = (const char *)objc_msgSend(NSHomeDirectory(), sel_registerName("UTF8String"));
+        snprintf(path, sizeof(path), "%s/Documents/kotrace.log", home ? home : "/tmp");
+        g_trace_fd = o_open ? o_open(path, 0x601 /* O_WRONLY|O_CREAT|O_APPEND */, 0644) : -1;
+        if (g_trace_fd >= 0) {
+            char hdr[64];
+            int n = snprintf(hdr, sizeof(hdr), "# trace start pid=%d\n", getpid());
+            write(g_trace_fd, hdr, (size_t)n);
+        }
+    }
+    if (g_trace_fd < 0)
+        return;
+
+    Dl_info_unused: ;
+    char line[320];
+    const char *caller = "?";
+    ko_dl_info info;
+    if (o_dladdr && o_dladdr(__builtin_return_address(0), &info) && info.dli_fname) {
+        const char *b = ko_base_name(info.dli_fname);
+        caller = b;
+    }
+    int n = snprintf(line, sizeof(line), "%s\t%s\t%s\n", caller, api, detail ? detail : "");
+    write(g_trace_fd, line, (size_t)n);
+}
+
+static void ko_trace_path(const char *api, const char *path)
+{
+    ko_trace(api, path);
+}
+
+static void ko_trace_buf(const char *api, const void *buf, size_t n)
+{
+    if (!ko_sh.cfg.trace)
+        return;
+    char d[64];
+    snprintf(d, sizeof(d), "%p+%zu", buf, n);
+    ko_trace(api, d);
+}
+
+/* ================= layers ================= */
+static int ko_files(void)
+{
+    return ko_sh.cfg.stealth && ko_sh.cfg.cloak_files;
+}
+
+static int ko_hash(void)
+{
+    return ko_sh.cfg.stealth && ko_sh.cfg.cloak_hash;
+}
+
+static int ko_id(void)
+{
+    return ko_sh.cfg.stealth && ko_sh.cfg.cloak_id;
+}
+
+/* ================= original Info.plist ================= */
+
+static void ko_load_orig_plist(void)
+{
+    if (!g_self_path || !o_open || !o_read)
+        return;
+    char path[512];
+    snprintf(path, sizeof(path), "%s", g_self_path);
+    char *slash = NULL;
+    for (char *q = path; *q; q++)
+        if (*q == '/')
+            slash = q;
+    if (!slash)
+        return;
+    *slash = 0; /* framework directory */
+    strncat(path, "/info.orig", sizeof(path) - strlen(path) - 1);
+
+    int fd = o_open(path, 0, 0);
+    if (fd < 0)
+        return;
+    uint8_t *buf = (uint8_t *)malloc(0x10000);
+    if (buf) {
+        long got = o_read(fd, buf, 0x10000);
+        if (got > 0x20) {
+            g_plist = buf;
+            g_plist_len = (size_t)got;
+        } else {
+            free(buf);
+        }
+    }
+    close(fd);
+}
+
+static long long g_plist_len_sz(void)
+{
+    return (long long)g_plist_len;
+}
+
+static int ko_is_plist(const char *path)
+{
+    if (!g_plist || !path)
+        return 0;
+    if (!ko_suffix(ko_base_name(path), "Info.plist"))
+        return 0;
+    if (strstr(path, "KnivesOverlay.framework"))
+        return 0;
+    return 1;
+}
+
+/* ================= CommonCrypto ================= */
+typedef unsigned int CC_LONG;
+typedef uint32_t CC_DigestAlg;
+
+static void *(*o_CC_MD5)(const void *, CC_LONG, void *);
+static void *(*o_CC_SHA1)(const void *, CC_LONG, void *);
+static void *(*o_CC_SHA256)(const void *, CC_LONG, void *);
+static void *(*o_CC_SHA512)(const void *, CC_LONG, void *);
+static void (*o_CCDigest)(CC_DigestAlg, const void *, size_t, void *);
+
+static void *ko_hash_input(const void *data, size_t len, void **release)
+{
+    if (!release || !ko_hash() || !g_snapshot || !g_main_base || !data || !len)
+        return NULL;
+    if (!ko_any_instrumented(data, len))
+        return NULL;
+    uint8_t *copy = (uint8_t *)malloc(len);
+    if (!copy)
+        return NULL;
+    o_memcpy(copy, data, len);
+    ko_restore(data, copy, len);
+    *release = copy;
+    return copy;
+}
+
+static void *ko_CC_MD5(const void *d, CC_LONG n, void *md)
+{
+    if (!ko_hash() || g_guard)
+        return o_CC_MD5(d, n, md);
+    void *rel = NULL;
+    const void *in = ko_hash_input(d, n, &rel);
+    g_guard = 1;
+    void *r = o_CC_MD5(in ? in : d, n, md);
+    g_guard = 0;
+    free(rel);
+    ko_trace_buf("CC_MD5", d, n);
+    return r;
+}
+
+static void *ko_CC_SHA1(const void *d, CC_LONG n, void *md)
+{
+    if (!ko_hash() || g_guard)
+        return o_CC_SHA1(d, n, md);
+    void *rel = NULL;
+    const void *in = ko_hash_input(d, n, &rel);
+    g_guard = 1;
+    void *r = o_CC_SHA1(in ? in : d, n, md);
+    g_guard = 0;
+    free(rel);
+    ko_trace_buf("CC_SHA1", d, n);
+    return r;
+}
+
+static void *ko_CC_SHA256(const void *d, CC_LONG n, void *md)
+{
+    if (!ko_hash() || g_guard)
+        return o_CC_SHA256(d, n, md);
+    void *rel = NULL;
+    const void *in = ko_hash_input(d, n, &rel);
+    g_guard = 1;
+    void *r = o_CC_SHA256(in ? in : d, n, md);
+    g_guard = 0;
+    free(rel);
+    ko_trace_buf("CC_SHA256", d, n);
+    return r;
+}
+
+static void *ko_CC_SHA512(const void *d, CC_LONG n, void *md)
+{
+    if (!ko_hash() || g_guard)
+        return o_CC_SHA512(d, n, md);
+    void *rel = NULL;
+    const void *in = ko_hash_input(d, n, &rel);
+    g_guard = 1;
+    void *r = o_CC_SHA512(in ? in : d, n, md);
+    g_guard = 0;
+    free(rel);
+    ko_trace_buf("CC_SHA512", d, n);
+    return r;
+}
+
+static void ko_CCDigest(CC_DigestAlg alg, const void *d, size_t n, void *md)
+{
+    if (!ko_hash() || g_guard || !o_CCDigest) {
+        if (o_CCDigest)
+            o_CCDigest(alg, d, n, md);
+        return;
+    }
+    void *rel = NULL;
+    const void *in = ko_hash_input(d, n, &rel);
+    g_guard = 1;
+    o_CCDigest(alg, in ? in : d, n, md);
+    g_guard = 0;
+    free(rel);
+    ko_trace_buf("CCDigest", d, n);
+}
+
+/* ================= NSBundle identity ================= */
+static IMP o_bundle_id;
+static IMP o_bundle_info_key;
+static IMP o_contents_at_path;
+static id g_orig_bundle_id;
+
+static id ko_orig_id(void)
+{
+    if (!g_orig_bundle_id)
+        g_orig_bundle_id = objc_msgSend((id)objc_getClass("NSString"),
+                                        sel_registerName("stringWithUTF8String:"), "com.netease.ko");
+    return g_orig_bundle_id;
+}
+
+static id ko_bundle_identifier(id self, SEL _cmd)
+{
+    if (!ko_id())
+        return ((id (*)(id, SEL))o_bundle_id)(self, _cmd);
+    ko_trace("NSBundle.bundleIdentifier", "");
+    return ko_orig_id();
+}
+
+static id ko_bundle_info_key(id self, SEL _cmd, id key)
+{
+    const char *k = key ? (const char *)objc_msgSend(key, sel_registerName("UTF8String")) : NULL;
+    if (ko_id() && k && strcmp(k, "CFBundleIdentifier") == 0) {
+        ko_trace("NSBundle.objectForInfoDictionaryKey", k);
+        return ko_orig_id();
+    }
+    return ((id (*)(id, SEL, id))o_bundle_info_key)(self, _cmd, key);
+}
+
+static id ko_contents_at_path(id self, SEL _cmd, id path)
+{
+    const char *p = path ? (const char *)objc_msgSend(path, sel_registerName("UTF8String")) : NULL;
+    if (ko_files() && ko_is_plist(p) && g_plist) {
+        ko_trace("NSFileManager.contentsAtPath", p);
+        return ((id (*)(id, SEL, const void *, unsigned long))objc_msgSend)(
+            (id)objc_getClass("NSData"), sel_registerName("dataWithBytes:length:"), g_plist,
+            (unsigned long)g_plist_len);
+    }
+    if (!o_contents_at_path)
+        return NULL;
+    return ((id (*)(id, SEL, id))o_contents_at_path)(self, _cmd, path);
+}
+
 /* ---------- install ---------- */
 static void *ko_sym(const char *name)
 {
@@ -571,21 +920,27 @@ static void ko_take_snapshot(void)
             memcpy(&ncmds, g_snapshot + 16, 4);
             memcpy(&sizeofcmds, g_snapshot + 20, 4);
             if (ncmds > 0 && sizeofcmds > 32 && sizeofcmds < (uint32_t)got) {
-                /* walk to the last load command, that one is ours */
-                uint32_t off = 32, cmd = 0, cmd_size = 0;
-                for (uint32_t i = 0; i < ncmds; i++) {
-                    memcpy(&cmd, g_snapshot + off, 4);
-                    memcpy(&cmd_size, g_snapshot + off + 4, 4);
-                    if (cmd_size < 8 || off + cmd_size > 32 + sizeofcmds)
-                        break;
-                    if (i + 1 == ncmds)
-                        break;
-                    off += cmd_size;
-                }
-                if ((cmd & 0x7fffffff) == 0xc && cmd_size >= 24 && off > 32 &&
-                    off + cmd_size == 32 + sizeofcmds) {
-                    /* zero the injected command and restore the counters */
-                    memset(g_snapshot + off, 0, cmd_size);
+                /* 注入した LC は先頭にある。それを消して残りを前へ詰める */
+                uint32_t cmd = 0, cmd_size = 0;
+                memcpy(&cmd, g_snapshot + 32, 4);
+                memcpy(&cmd_size, g_snapshot + 36, 4);
+                if ((cmd & 0x7fffffff) == 0xc && cmd_size >= 24 &&
+                    cmd_size < sizeofcmds) {
+                    if (g_crypt_have) {
+                        /* 記録値は元ファイル基準。注入で LC を先頭に足した分だけ後ろへずれる */
+                        uint32_t at = g_crypt_orig[4] + cmd_size;
+                        uint32_t seg = g_crypt_orig[5] + cmd_size;
+                        if (at + 24 < KO_HDR_WINDOW) {
+                            memcpy(g_snapshot + at + 8, &g_crypt_orig[0], 4);
+                            memcpy(g_snapshot + at + 12, &g_crypt_orig[1], 4);
+                            memcpy(g_snapshot + at + 16, &g_crypt_orig[2], 4);
+                        }
+                        if (seg + 60 < KO_HDR_WINDOW)
+                            memcpy(g_snapshot + seg + 56, &g_crypt_orig[3], 4);
+                    }
+                    memmove(g_snapshot + 32, g_snapshot + 32 + cmd_size,
+                            (size_t)(sizeofcmds - cmd_size));
+                    memset(g_snapshot + 32 + sizeofcmds - cmd_size, 0, cmd_size);
                     ncmds--;
                     sizeofcmds -= cmd_size;
                     memcpy(g_snapshot + 16, &ncmds, 4);
@@ -601,6 +956,45 @@ static void ko_take_snapshot(void)
 void *ko_cloak_real_fopen(void)
 {
     return (void *)o_fopen;
+}
+
+/* 同梱された元の暗号情報を読む */
+static void ko_load_crypt_orig(void)
+{
+    if (!g_self_path || !o_open || !o_read)
+        return;
+    char path[512];
+    snprintf(path, sizeof(path), "%s", g_self_path);
+    char *slash = NULL;
+    for (char *q = path; *q; q++)
+        if (*q == '/')
+            slash = q;
+    if (!slash)
+        return;
+    *slash = 0;
+    strncat(path, "/crypt.orig", sizeof(path) - strlen(path) - 1);
+
+    int fd = o_open(path, 0, 0);
+    if (fd < 0)
+        return;
+    char buf[256];
+    long got = o_read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (got <= 0)
+        return;
+    buf[got] = 0;
+
+    const char *keys[6] = { "\"coff\":", "\"csize\":", "\"cid\":", "\"maxprot\":", "\"encoff\":", "\"segoff\":" };
+    int vals[6] = { 0, 0, 0, 0, 0, -1 };
+    for (int i = 0; i < 6; i++) {
+        const char *q = strstr(buf, keys[i]);
+        if (!q)
+            return;
+        vals[i] = (int)strtol(q + strlen(keys[i]), NULL, 10);
+    }
+    for (int i = 0; i < 6; i++)
+        g_crypt_orig[i] = (unsigned)vals[i];
+    g_crypt_have = 1;
 }
 
 void ko_cloak_note_patch(void *addr, const uint8_t *orig, uint32_t len)
@@ -642,8 +1036,15 @@ void ko_cloak_install(void)
     o_name = (fn_name)ko_sym("_dyld_get_image_name");
     o_slide = (fn_slide)ko_sym("_dyld_get_image_vmaddr_slide");
     o_dladdr = (fn_dladdr)ko_sym("dladdr");
+    o_CC_MD5 = (void *(*)(const void *, CC_LONG, void *))ko_sym("CC_MD5");
+    o_CC_SHA1 = (void *(*)(const void *, CC_LONG, void *))ko_sym("CC_SHA1");
+    o_CC_SHA256 = (void *(*)(const void *, CC_LONG, void *))ko_sym("CC_SHA256");
+    o_CC_SHA512 = (void *(*)(const void *, CC_LONG, void *))ko_sym("CC_SHA512");
+    o_CCDigest = (void (*)(CC_DigestAlg, const void *, size_t, void *))ko_sym("CCDigest");
 
     ko_take_snapshot();
+    ko_load_crypt_orig();
+    ko_load_orig_plist();
     g_ready = 1;
 
     /* libc */
@@ -679,6 +1080,23 @@ void ko_cloak_install(void)
 
     /* NSFileManager */
     o_fm_exists = ko_patch_method("NSFileManager", "fileExistsAtPath:", (IMP)ko_fm_exists);
+    o_contents_at_path = ko_patch_method("NSFileManager", "contentsAtPath:", (IMP)ko_contents_at_path);
+
+    /* hashing */
+    if (o_CC_MD5)
+        ko_hook_sym("CC_MD5", (void *)ko_CC_MD5, (void **)&o_CC_MD5);
+    if (o_CC_SHA1)
+        ko_hook_sym("CC_SHA1", (void *)ko_CC_SHA1, (void **)&o_CC_SHA1);
+    if (o_CC_SHA256)
+        ko_hook_sym("CC_SHA256", (void *)ko_CC_SHA256, (void **)&o_CC_SHA256);
+    if (o_CC_SHA512)
+        ko_hook_sym("CC_SHA512", (void *)ko_CC_SHA512, (void **)&o_CC_SHA512);
+    if (o_CCDigest)
+        ko_hook_sym("CCDigest", (void *)ko_CCDigest, (void **)&o_CCDigest);
+
+    /* identity */
+    o_bundle_id = ko_patch_method("NSBundle", "bundleIdentifier", (IMP)ko_bundle_identifier);
+    o_bundle_info_key = ko_patch_method("NSBundle", "objectForInfoDictionaryKey:", (IMP)ko_bundle_info_key);
 
     ko_set_log("cloak active");
 }
