@@ -103,9 +103,8 @@ fi
 
 echo "== swift support"
 # App Store は Swift 成果物に SwiftSupport/ と Frameworks/ の両方への同梱を要求する
-# （90424/90426/90429）。ツールチェーンの libswift*.dylib は Apple 署名済みで、
-# その署名を変えると 90433 になるため Frameworks 側も再署名しない。
-# 両者は同一ファイル（cdhash 一致）にしておく。
+# （90424/90426/90429）。署名は両方とも自チームで揃え、SwiftSupport は署名後の
+# Frameworks から上書きコピーして完全に同一ファイルにする（90433 対策）。
 SWIFT_REFS="$(find "$APP" -type f \( -name '*.dylib' -o -perm -111 \) -print0 2>/dev/null \
     | xargs -0 otool -L 2>/dev/null \
     | grep -oE 'libswift[^/]+\.dylib' | sort -u || true)"
@@ -160,7 +159,7 @@ find "$APP/Frameworks" -type d -name "*.framework" | while read -r fw; do
         codesign -f -s "$IDENTITY" --timestamp=none --entitlements "$ENTS" "$fw/$NAME"
     fi
 done
-find "$APP/Frameworks" -name "*.dylib" ! -name 'libswift*.dylib' -exec codesign -f -s "$IDENTITY" --entitlements "$ENTS" {} \;
+find "$APP/Frameworks" -name "*.dylib" -exec codesign -f -s "$IDENTITY" --entitlements "$ENTS" {} \;
 if [ "${KO_KEEP_PLUGINS:-0}" = "1" ]; then
     find "$APP/PlugIns" -maxdepth 1 -name "*.appex" 2>/dev/null | while read -r ext; do
         codesign -f -s "$IDENTITY" --entitlements "$ENTS" "$ext"

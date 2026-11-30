@@ -239,9 +239,20 @@ jobs:
           mkdir -p ~/private_keys
           echo "$ASC_KEY_P8" | base64 --decode > ~/private_keys/AuthKey_"$ASC_KEY_ID".p8
 
-          # --wait: 処理完了まで待ち、ITMS エラーがあればこのステップを失敗させる
+          # --wait: 処理完了まで待つ。ただし altool は処理失敗でも 0 を返すため、
+          # アップロード ID を拾って自前でも最終状態を検証する。
           xcrun altool --upload-app -f "$OUTPUT_IPA" -t ios \
-            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" --verbose --wait
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" --verbose --wait \
+            2>&1 | tee "$RUNNER_TEMP/upload.log"
+
+          UPLOAD_ID="$(grep -oE 'buildUploads/[0-9a-f-]{36}' "$RUNNER_TEMP/upload.log" | tail -n1 | cut -d/ -f2 || true)"
+          if [ -z "$UPLOAD_ID" ]; then
+            echo "::warning::buildUpload の ID を取得できませんでした（処理状態は未検証）"
+            exit 0
+          fi
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet 'PyJWT[crypto]'
+          "$RUNNER_TEMP/venv/bin/python" scripts/asc_upload_state.py "$UPLOAD_ID"
 
       - name: Cleanup keychain
         if: always()
