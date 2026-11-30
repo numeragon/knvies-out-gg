@@ -303,6 +303,17 @@ jobs:
           done
           echo "signature layout OK"
 
+      - name: Encryption diagnostics
+        run: |
+          set -euo pipefail
+          BEFORE="$RUNNER_TEMP/payload/Payload/Game.app/Game"
+          unzip -p "$OUTPUT_IPA" 'Payload/*.app/Game' > "$RUNNER_TEMP/after-game"
+          for f in "$BEFORE" "$RUNNER_TEMP/after-game"; do
+            echo "== $f"
+            xcrun vtool -show "$f" 2>&1 | sed -n '1,25p' || true
+            otool -l "$f" | grep -A6 -E 'LC_ENCRYPTION_INFO|segname __TEXT' | sed -n '1,30p' || true
+          done
+
       - name: Prepare App Store Connect key
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
