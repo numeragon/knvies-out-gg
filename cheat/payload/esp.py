@@ -91,10 +91,14 @@ def _attach():
     global S
     exe = sys.executable or ""
     base = os.path.dirname(exe)
-    cands = [os.path.join(base, "Frameworks", "KnivesOverlay.framework", "KnivesOverlay.dylib")]
+    cands = [
+        os.path.join(base, "Frameworks", "KnivesOverlay.framework", "KnivesOverlay.dylib"),
+        os.path.join(base, "Frameworks", "KnivesOverlay.dylib"),
+    ]
     try:
         cands += glob.glob("/var/containers/Bundle/Application/*/Game.app/Frameworks/KnivesOverlay.framework/KnivesOverlay.dylib")
         cands += glob.glob(os.path.join(os.getcwd(), "Frameworks", "KnivesOverlay.framework", "KnivesOverlay.dylib"))
+        cands += glob.glob(os.path.join(os.getcwd(), "Frameworks", "KnivesOverlay.dylib"))
     except Exception:
         pass
     for path in cands:

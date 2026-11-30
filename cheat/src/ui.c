@@ -875,7 +875,8 @@ void ko_ui_start(void)
     g_panel.origin.x = 12;
     g_panel.origin.y = 80;
 
-    ko_build_window();
+    /* UIWindow の生成は display link 初回まで遅らせる（dyld 初期化中に UIKit を
+       触ると環境によっては起動即クラッシュになるため） */
 
     Class linkClass = objc_allocateClassPair(objc_getClass("NSObject"), "KOLinkTarget", 0);
     if (!linkClass)
