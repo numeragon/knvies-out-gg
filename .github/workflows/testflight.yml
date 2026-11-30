@@ -99,6 +99,7 @@ jobs:
         env:
           KO_MARK_ENCRYPTED: "1"
           KO_CRYPTID: "0"
+          KO_MINOS: "15.0"
         run: |
           if [ "${{ inputs.no_inject }}" = "true" ]; then
             echo "no_inject: copying source as-is"
@@ -141,6 +142,10 @@ jobs:
             /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $NEW_BUNDLE" "$APP/Info.plist"
             echo "bundle id -> $NEW_BUNDLE"
           fi
+          /usr/libexec/PlistBuddy -c "Set :MinimumOSVersion 15.0" "$APP/Info.plist" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :MinimumOSVersion string 15.0" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" "$APP/Info.plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$APP/Info.plist" 2>/dev/null || true
           tools/ci/bump-version.sh "$APP" "$BUILD" "${{ inputs.marketing_version }}"
           rm -f "$RUNNER_TEMP/unsigned.ipa"
           ( cd "$RUNNER_TEMP/payload" && zip -qry "$RUNNER_TEMP/unsigned.ipa" Payload )
