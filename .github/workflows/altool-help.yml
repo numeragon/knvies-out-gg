@@ -1,0 +1,8 @@
+name: altool help
+on:
+  workflow_dispatch:
+jobs:
+  help:
+    runs-on: macos-latest
+    steps:
+      - run: xcrun altool --help 2>&1 | grep -i -A2 -B2 "wait" || true
