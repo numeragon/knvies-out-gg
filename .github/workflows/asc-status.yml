@@ -43,4 +43,4 @@ jobs:
         if: ${{ inputs.build_number == '' }}
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/venv/bin/python" scripts/asc_diag.py || true
+          "$RUNNER_TEMP/venv/bin/python" scripts/asc_diag2.py || true
