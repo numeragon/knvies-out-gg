@@ -1,0 +1,19 @@
+name: probe libs
+on:
+  workflow_dispatch:
+jobs:
+  p:
+    runs-on: macos-latest
+    steps:
+      - run: |
+          set +e
+          D="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          echo "== swift/iphoneos"; ls "$D/swift/iphoneos" | head -50
+          echo "== swift-5.0 count"; ls "$D/swift-5.0/iphoneos" | wc -l
+          echo "== swift-5.0 full"; ls "$D/swift-5.0/iphoneos"
+          echo "== find overlays"
+          for n in libswift_Concurrency.dylib libswift_StringProcessing.dylib libswiftXPC.dylib libswiftOSLog.dylib; do
+            echo "-- $n"; find /Applications/Xcode*.app -name "$n" 2>/dev/null | head -5
+          done
+          echo "== signature of swift-5.0 core"
+          codesign -dv "$D/swift-5.0/iphoneos/libswiftCore.dylib" 2>&1 | head -8
