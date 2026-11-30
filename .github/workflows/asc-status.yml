@@ -1,0 +1,40 @@
+name: ASC build status
+
+# App Store Connect 上の直近ビルドの処理状態と TestFlight 配信状態を確認する（手動実行のみ）
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: 確認する Bundle ID
+        required: false
+        default: com.knivesoutez.koez
+      build_number:
+        description: 確認する CFBundleVersion（空なら直近 10 件）
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    environment: testflight
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      BUNDLE_ID: ${{ inputs.bundle_id }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Query App Store Connect
+        run: |
+          set -euo pipefail
+          test -n "$ASC_KEY_ID" && test -n "$ASC_ISSUER_ID" && test -n "$ASC_KEY_P8" \
+            || { echo "App Store Connect API キーの secret が未設定です"; exit 1; }
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet 'PyJWT[crypto]'
+          "$RUNNER_TEMP/venv/bin/python" scripts/asc_status.py
