@@ -119,10 +119,36 @@ echo "== sign bundle"
 codesign -f -s "$IDENTITY" --entitlements "$ENTS" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 
+echo "== swift support"
+# TestFlight は Swift ランタイムを同梱した IPA に SwiftSupport/ を要求する（ITMS-90426）。
+# アプリが同梱している libswift*.dylib を優先し、足りないものだけツールチェーンから補う。
+SWIFT_REFS="$(find "$APP" -type f \( -name '*.dylib' -o -perm -111 \) -print0 2>/dev/null \
+    | xargs -0 otool -L 2>/dev/null \
+    | grep -oE 'libswift[^/]+\.dylib' | sort -u || true)"
+if [ -n "$SWIFT_REFS" ]; then
+    SWIFT_DEST="$WORK/SwiftSupport/iphoneos"
+    mkdir -p "$SWIFT_DEST"
+    find "$APP" -type f -name 'libswift*.dylib' -exec cp -p {} "$SWIFT_DEST/" \; 2>/dev/null || true
+    TOOLCHAIN="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/iphoneos"
+    printf '%s\n' "$SWIFT_REFS" | while read -r lib; do
+        if [ -f "$SWIFT_DEST/$lib" ]; then continue; fi
+        if [ -f "$TOOLCHAIN/$lib" ]; then cp -p "$TOOLCHAIN/$lib" "$SWIFT_DEST/$lib"; fi
+    done
+    chmod 644 "$SWIFT_DEST"/*.dylib 2>/dev/null || true
+    for lib in "$SWIFT_DEST"/*.dylib; do
+        [ -e "$lib" ] && codesign -f -s "$IDENTITY" --timestamp=none "$lib"
+    done
+    echo "   $(/bin/ls "$SWIFT_DEST" | wc -l | tr -d ' ') swift libraries in SwiftSupport"
+else
+    echo "   no Swift runtime dependencies; skipping SwiftSupport"
+fi
+
 echo "== entitlement summary"
 codesign -d --entitlements :- "$APP" 2>/dev/null | /usr/libexec/PlistBuddy -c 'Print :application-identifier' /dev/stdin 2>/dev/null || true
 
 echo "== pack"
 rm -rf "$WORK/META-INF"
-( cd "$WORK" && zip -qry "$OUT" Payload )
+TARGETS=(Payload)
+[ -d "$WORK/SwiftSupport" ] && TARGETS+=(SwiftSupport)
+( cd "$WORK" && zip -qry "$OUT" "${TARGETS[@]}" )
 echo "ok -> $OUT"

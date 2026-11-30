@@ -229,8 +229,9 @@ jobs:
           mkdir -p ~/private_keys
           echo "$ASC_KEY_P8" | base64 --decode > ~/private_keys/AuthKey_"$ASC_KEY_ID".p8
 
+          # --wait: 処理完了まで待ち、ITMS エラーがあればこのステップを失敗させる
           xcrun altool --upload-app -f "$OUTPUT_IPA" -t ios \
-            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" --verbose
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" --verbose --wait
 
       - name: Cleanup keychain
         if: always()
