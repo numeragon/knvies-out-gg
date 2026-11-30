@@ -38,3 +38,9 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet 'PyJWT[crypto]'
           "$RUNNER_TEMP/venv/bin/python" scripts/asc_status.py
+
+      - name: Diagnose apps and builds
+        if: ${{ inputs.build_number == '' }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/venv/bin/python" scripts/asc_diag.py || true
