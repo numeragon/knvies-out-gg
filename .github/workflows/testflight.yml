@@ -217,9 +217,10 @@ jobs:
         run: |
           set -euo pipefail
           COUNT="$(unzip -l "$OUTPUT_IPA" | grep -c 'SwiftSupport/iphoneos/.*\.dylib' || true)"
-          echo "SwiftSupport dylibs: $COUNT"
-          unzip -l "$OUTPUT_IPA" | grep 'SwiftSupport/' | sed -n '1,20p' || true
+          FW="$(unzip -l "$OUTPUT_IPA" | grep -c 'Payload/.*\.app/Frameworks/libswift.*\.dylib' || true)"
+          echo "SwiftSupport dylibs: $COUNT / Frameworks dylibs: $FW"
           test "$COUNT" -gt 0 || { echo "SwiftSupport is empty (ITMS-90424)"; exit 1; }
+          test "$FW" -ge "$COUNT" || { echo "Frameworks に Swift libs がありません (ITMS-90429)"; exit 1; }
 
       # ------------------------------------------------------------------ #
       # アップロード

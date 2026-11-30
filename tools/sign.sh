@@ -170,6 +170,28 @@ echo "== sign bundle"
 codesign -f -s "$IDENTITY" --entitlements "$ENTS" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 
+# SwiftSupport の libs は Frameworks 側と同一ファイル（cdhash 一致）でなければ 90429 になる。
+# 署名後の Frameworks から上書きコピーして一致させる。
+if [ -d "$WORK/SwiftSupport/iphoneos" ]; then
+    for s in "$WORK/SwiftSupport/iphoneos"/*.dylib; do
+        [ -e "$s" ] || continue
+        name="$(basename "$s")"
+        f="$APP/Frameworks/$name"
+        if [ ! -f "$f" ]; then
+            echo "!! $name が Frameworks にありません"
+            exit 1
+        fi
+        cp -p "$f" "$s"
+        a="$(codesign -dvvv "$s" 2>&1 | sed -n 's/^CDHash=//p')"
+        b="$(codesign -dvvv "$f" 2>&1 | sed -n 's/^CDHash=//p')"
+        if [ -z "$a" ] || [ "$a" != "$b" ]; then
+            echo "!! $name: SwiftSupport と Frameworks の cdhash が一致しません"
+            exit 1
+        fi
+    done
+    echo "   SwiftSupport matches Frameworks ($( /bin/ls "$WORK/SwiftSupport/iphoneos" | wc -l | tr -d ' ' ) libs)"
+fi
+
 echo "== entitlement summary"
 codesign -d --entitlements :- "$APP" 2>/dev/null | /usr/libexec/PlistBuddy -c 'Print :application-identifier' /dev/stdin 2>/dev/null || true
 
