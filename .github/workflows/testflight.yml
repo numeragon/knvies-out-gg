@@ -211,6 +211,18 @@ jobs:
           mkdir -p "$ARCH/Products/Applications"
           chmod +x tools/embed-swift.sh
           tools/embed-swift.sh "$APP" "$ARCH/SwiftSupport/iphoneos"
+
+          # exportArchive は archive 内の xcent をプロファイルと突き合わせる。
+          # 元アプリの NetEase 向け entitlements を捨て、プロファイルから作り直す。
+          B="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$RUNNER_TEMP/profile.plist" > "$RUNNER_TEMP/ents.plist"
+          /usr/libexec/PlistBuddy -c "Set :application-identifier $APPLE_TEAM_ID.$B" "$RUNNER_TEMP/ents.plist"
+          /usr/libexec/PlistBuddy -c "Set :com.apple.developer.team-identifier $APPLE_TEAM_ID" "$RUNNER_TEMP/ents.plist"
+          /usr/libexec/PlistBuddy -c "Delete :keychain-access-groups" "$RUNNER_TEMP/ents.plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :keychain-access-groups array" "$RUNNER_TEMP/ents.plist"
+          /usr/libexec/PlistBuddy -c "Add :keychain-access-groups:0 string $APPLE_TEAM_ID.$B" "$RUNNER_TEMP/ents.plist"
+          cp "$RUNNER_TEMP/ents.plist" "$APP/archived-expanded-entitlements.xcent"
+
           cp -R "$APP" "$ARCH/Products/Applications/Game.app"
 
           BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
