@@ -114,6 +114,14 @@ jobs:
           echo "IPA=$IPA"
           unzip -l "$IPA" | grep -E 'SwiftSupport|Frameworks' | head -30
           if [ -n "$IPA" ]; then
+            for p in 'Payload/Game.app/Frameworks/libswiftCore.dylib' 'SwiftSupport/iphoneos/libswiftCore.dylib'; do
+              echo "== $p"
+              unzip -p "$IPA" "$p" > "$RUNNER_TEMP/x.dylib"
+              ls -l "$RUNNER_TEMP/x.dylib"
+              codesign -dv "$RUNNER_TEMP/x.dylib" 2>&1 | head -10
+              codesign --verify --strict "$RUNNER_TEMP/x.dylib" 2>&1 | head -3
+              codesign -d --entitlements :- "$RUNNER_TEMP/x.dylib" 2>&1 | head -20
+            done
             from="$(unzip -p "$IPA" 'Payload/Game.app/Frameworks/libswiftCore.dylib' | shasum -a 256 | cut -d' ' -f1)"
             sup="$(unzip -p "$IPA" 'SwiftSupport/iphoneos/libswiftCore.dylib' | shasum -a 256 | cut -d' ' -f1)"
             echo "fw=$from"; echo "ss=$sup"; [ "$from" = "$sup" ] && echo IDENTICAL || echo DIFFERENT
