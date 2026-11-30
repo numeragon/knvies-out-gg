@@ -5,4 +5,10 @@ jobs:
   help:
     runs-on: macos-latest
     steps:
-      - run: xcrun altool --help 2>&1 | grep -A25 -- "--upload-app"
+      - run: |
+          set +e
+          xcode-select -p
+          find "$(xcode-select -p)" -name 'libswiftCore.dylib' 2>/dev/null | head -20
+          xcrun --sdk iphoneos --show-sdk-path
+          ls "$(xcrun --sdk iphoneos --show-sdk-path)/usr/lib/swift" 2>/dev/null | head
+          ls "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift" 2>/dev/null | head
