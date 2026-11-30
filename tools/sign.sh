@@ -101,6 +101,57 @@ else
     echo "   removed PlugIns"
 fi
 
+echo "== swift support"
+# App Store は Swift 成果物に SwiftSupport/ と Frameworks/ の両方への同梱を要求する
+# （90424/90426/90429）。ツールチェーンの libswift*.dylib は Apple 署名済みなので、
+# SwiftSupport 側はそのまま置き、Frameworks 側は後続処理で自チームの署名に置き換える。
+SWIFT_REFS="$(find "$APP" -type f \( -name '*.dylib' -o -perm -111 \) -print0 2>/dev/null \
+    | xargs -0 otool -L 2>/dev/null \
+    | grep -oE 'libswift[^/]+\.dylib' | sort -u || true)"
+if [ -n "$SWIFT_REFS" ]; then
+    SWIFT_DEST="$WORK/SwiftSupport/iphoneos"
+    mkdir -p "$SWIFT_DEST" "$APP/Frameworks"
+
+    SWIFT_LIB_DIRS=()
+    DEV="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+    for dir in "$DEV"/swift*/iphoneos; do [ -d "$dir" ] && SWIFT_LIB_DIRS+=("$dir"); done
+    # 既定のツールチェーンに無いオーバーレイ（Concurrency 等）は他の Xcode から探す
+    for dir in /Applications/Xcode*.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift*/iphoneos; do
+        [ -d "$dir" ] && SWIFT_LIB_DIRS+=("$dir")
+    done
+
+    printf '%s\n' "$SWIFT_REFS" | while read -r lib; do
+        for dir in "${SWIFT_LIB_DIRS[@]}"; do
+            if [ ! -f "$dir/$lib" ]; then continue; fi
+            [ -f "$SWIFT_DEST/$lib" ] || cp -p "$dir/$lib" "$SWIFT_DEST/$lib"
+            [ -f "$APP/Frameworks/$lib" ] || cp -p "$dir/$lib" "$APP/Frameworks/$lib"
+            break
+        done
+    done
+    # 参照はあるが 1 つも補えなかった場合は、ランタイム一式を両方に入れる
+    if ! /bin/ls "$SWIFT_DEST"/*.dylib >/dev/null 2>&1; then
+        for dir in "${SWIFT_LIB_DIRS[@]}"; do
+            if [ -d "$dir" ]; then
+                cp -p "$dir"/libswift*.dylib "$SWIFT_DEST/" 2>/dev/null || true
+                cp -p "$dir"/libswift*.dylib "$APP/Frameworks/" 2>/dev/null || true
+                break
+            fi
+        done
+    fi
+    if ! /bin/ls "$SWIFT_DEST"/*.dylib >/dev/null 2>&1; then
+        echo "!! SwiftSupport を生成できませんでした（Swift ランタイムが見つかりません）"
+        exit 1
+    fi
+    for ref in $SWIFT_REFS; do
+        [ -f "$SWIFT_DEST/$ref" ] && [ -f "$APP/Frameworks/$ref" ] || echo "   missing SwiftSupport lib: $ref"
+    done
+    chmod 644 "$SWIFT_DEST"/*.dylib 2>/dev/null || true
+    chmod 755 "$APP/Frameworks"/*.dylib 2>/dev/null || true
+    echo "   refs=$(printf '%s\n' "$SWIFT_REFS" | wc -l | tr -d ' ') libs=$(/bin/ls "$SWIFT_DEST" | wc -l | tr -d ' ')"
+else
+    echo "   no Swift runtime dependencies; skipping SwiftSupport"
+fi
+
 echo "== sign nested binaries first"
 find "$APP/Frameworks" -type d -name "*.framework" | while read -r fw; do
     NAME="$(basename "$fw" .framework)"
@@ -118,50 +169,6 @@ fi
 echo "== sign bundle"
 codesign -f -s "$IDENTITY" --entitlements "$ENTS" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
-
-echo "== swift support"
-# TestFlight は Swift ランタイムを同梱した IPA に SwiftSupport/ を要求する（ITMS-90424/90426）。
-# ツールチェーンの libswift*.dylib は Apple 署名済みなので、そのままコピーする（再署名すると 90433）。
-SWIFT_REFS="$(find "$APP" -type f \( -name '*.dylib' -o -perm -111 \) -print0 2>/dev/null \
-    | xargs -0 otool -L 2>/dev/null \
-    | grep -oE 'libswift[^/]+\.dylib' | sort -u || true)"
-if [ -n "$SWIFT_REFS" ]; then
-    SWIFT_DEST="$WORK/SwiftSupport/iphoneos"
-    mkdir -p "$SWIFT_DEST"
-    find "$APP" -type f -name 'libswift*.dylib' -exec cp -p {} "$SWIFT_DEST/" \; 2>/dev/null || true
-
-    SWIFT_LIB_DIRS=()
-    DEV="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
-    for dir in "$DEV"/swift*/iphoneos; do [ -d "$dir" ] && SWIFT_LIB_DIRS+=("$dir"); done
-    # 既定のツールチェーンに無いオーバーレイ（Concurrency 等）は他の Xcode から探す
-    for dir in /Applications/Xcode*.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift*/iphoneos; do
-        [ -d "$dir" ] && SWIFT_LIB_DIRS+=("$dir")
-    done
-
-    printf '%s\n' "$SWIFT_REFS" | while read -r lib; do
-        if [ -f "$SWIFT_DEST/$lib" ]; then continue; fi
-        for dir in "${SWIFT_LIB_DIRS[@]}"; do
-            if [ -f "$dir/$lib" ]; then cp -p "$dir/$lib" "$SWIFT_DEST/$lib"; break; fi
-        done
-    done
-    # 参照はあるが 1 つも補えなかった場合は、一番近いランタイム一式を入れる
-    if ! /bin/ls "$SWIFT_DEST"/*.dylib >/dev/null 2>&1; then
-        for dir in "${SWIFT_LIB_DIRS[@]}"; do
-            if [ -d "$dir" ]; then cp -p "$dir"/libswift*.dylib "$SWIFT_DEST/" 2>/dev/null || true; break; fi
-        done
-    fi
-    if ! /bin/ls "$SWIFT_DEST"/*.dylib >/dev/null 2>&1; then
-        echo "!! SwiftSupport を生成できませんでした（Swift ランタイムが見つかりません）"
-        exit 1
-    fi
-    for ref in $SWIFT_REFS; do
-        [ -f "$SWIFT_DEST/$ref" ] || echo "   missing SwiftSupport lib: $ref"
-    done
-    chmod 644 "$SWIFT_DEST"/*.dylib 2>/dev/null || true
-    echo "   refs=$(printf '%s\n' "$SWIFT_REFS" | wc -l | tr -d ' ') libs=$(/bin/ls "$SWIFT_DEST" | wc -l | tr -d ' ')"
-else
-    echo "   no Swift runtime dependencies; skipping SwiftSupport"
-fi
 
 echo "== entitlement summary"
 codesign -d --entitlements :- "$APP" 2>/dev/null | /usr/libexec/PlistBuddy -c 'Print :application-identifier' /dev/stdin 2>/dev/null || true
