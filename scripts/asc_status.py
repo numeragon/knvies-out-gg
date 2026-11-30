@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Print the latest App Store Connect builds and their TestFlight states."""
 
+import base64
 import json
 import os
 import sys
@@ -14,6 +15,13 @@ import jwt
 BASE = "https://api.appstoreconnect.apple.com"
 
 
+def private_key() -> str:
+    raw = os.environ["ASC_KEY_P8"].replace("\\n", "\n").strip()
+    if not raw.startswith("-----BEGIN"):
+        raw = base64.b64decode(raw).decode()
+    return raw
+
+
 def token() -> str:
     now = int(time.time())
     return jwt.encode(
@@ -23,7 +31,7 @@ def token() -> str:
             "exp": now + 900,
             "aud": "appstoreconnect-v1",
         },
-        os.environ["ASC_KEY_P8"].replace("\\n", "\n"),
+        private_key(),
         algorithm="ES256",
         headers={"kid": os.environ["ASC_KEY_ID"], "typ": "JWT"},
     )
