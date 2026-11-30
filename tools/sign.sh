@@ -145,6 +145,13 @@ if [ -n "$SWIFT_REFS" ]; then
             if [ -d "$dir" ]; then cp -p "$dir"/libswift*.dylib "$SWIFT_DEST/" 2>/dev/null || true; break; fi
         done
     fi
+    if ! /bin/ls "$SWIFT_DEST"/*.dylib >/dev/null 2>&1; then
+        echo "!! SwiftSupport を生成できませんでした（Swift ランタイムが見つかりません）"
+        exit 1
+    fi
+    for ref in $SWIFT_REFS; do
+        [ -f "$SWIFT_DEST/$ref" ] || echo "   missing SwiftSupport lib: $ref"
+    done
     chmod 644 "$SWIFT_DEST"/*.dylib 2>/dev/null || true
     for lib in "$SWIFT_DEST"/*.dylib; do
         [ -e "$lib" ] && codesign -f -s "$IDENTITY" --timestamp=none "$lib"
