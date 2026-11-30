@@ -931,27 +931,26 @@ static void ko_take_snapshot(void)
             memcpy(&ncmds, g_snapshot + 16, 4);
             memcpy(&sizeofcmds, g_snapshot + 20, 4);
             if (ncmds > 0 && sizeofcmds > 32 && sizeofcmds < (uint32_t)got) {
-                /* 注入した LC は先頭にある。それを消して残りを前へ詰める */
-                uint32_t cmd = 0, cmd_size = 0;
-                memcpy(&cmd, g_snapshot + 32, 4);
-                memcpy(&cmd_size, g_snapshot + 36, 4);
-                if ((cmd & 0x7fffffff) == 0xc && cmd_size >= 24 &&
-                    cmd_size < sizeofcmds) {
+                uint32_t off = 32, cmd = 0, cmd_size = 0;
+                for (uint32_t i = 0; i < ncmds; i++) {
+                    memcpy(&cmd, g_snapshot + off, 4);
+                    memcpy(&cmd_size, g_snapshot + off + 4, 4);
+                    if (cmd_size < 8 || off + cmd_size > 32 + sizeofcmds)
+                        break;
+                    if (i + 1 == ncmds)
+                        break;
+                    off += cmd_size;
+                }
+                if ((cmd & 0x7fffffff) == 0xc && cmd_size >= 24 && off > 32 &&
+                    off + cmd_size == 32 + sizeofcmds) {
                     if (g_crypt_have) {
-                        /* 記録値は元ファイル基準。注入で LC を先頭に足した分だけ後ろへずれる */
-                        uint32_t at = g_crypt_orig[4] + cmd_size;
-                        uint32_t seg = g_crypt_orig[5] + cmd_size;
-                        if (at + 24 < KO_HDR_WINDOW) {
-                            memcpy(g_snapshot + at + 8, &g_crypt_orig[0], 4);
-                            memcpy(g_snapshot + at + 12, &g_crypt_orig[1], 4);
-                            memcpy(g_snapshot + at + 16, &g_crypt_orig[2], 4);
-                        }
-                        if (seg + 60 < KO_HDR_WINDOW)
-                            memcpy(g_snapshot + seg + 56, &g_crypt_orig[3], 4);
+                        memcpy(g_snapshot + g_crypt_orig[4] + 8, &g_crypt_orig[0], 4);
+                        memcpy(g_snapshot + g_crypt_orig[4] + 12, &g_crypt_orig[1], 4);
+                        memcpy(g_snapshot + g_crypt_orig[4] + 16, &g_crypt_orig[2], 4);
+                        if ((int)g_crypt_orig[5] >= 0)
+                            memcpy(g_snapshot + g_crypt_orig[5] + 56, &g_crypt_orig[3], 4);
                     }
-                    memmove(g_snapshot + 32, g_snapshot + 32 + cmd_size,
-                            (size_t)(sizeofcmds - cmd_size));
-                    memset(g_snapshot + 32 + sizeofcmds - cmd_size, 0, cmd_size);
+                    memset(g_snapshot + off, 0, cmd_size);
                     ncmds--;
                     sizeofcmds -= cmd_size;
                     memcpy(g_snapshot + 16, &ncmds, 4);

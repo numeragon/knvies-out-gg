@@ -106,17 +106,19 @@ function patchBinary(file) {
        コンストラクタより先にフックを仕込める。既存のロードコマンド列は
        cmdSize だけ後ろ（ゼロパディング側）へずらす。セクションの fileoff は
        変化しないのでコード内の PC 相対参照は無傷。 */
-    const insertAt = 32;
-    if (insertAt + cmdSize + sizeofcmds > firstSection)
+    /* 末尾に追加する。先頭に挿すと two-level namespace のライブラリ序数が 1 つ
+       ずれて、AVFoundation のシンボルが ARKit から解決される等の誤解決になる。
+       末尾なら既存の序数は不変で、セクションの fileoff も動かない。 */
+    const insertAt = 32 + sizeofcmds;
+    if (insertAt + cmdSize > firstSection)
         fail('not enough header slack for a new load command');
 
     const out = Buffer.from(buf);
-    memmove(out, 32 + cmdSize, 32, sizeofcmds);
     lc.copy(out, insertAt);
     out.writeUInt32LE(ncmds + 1, 16);
     out.writeUInt32LE(sizeofcmds + cmdSize, 20);
     fs.writeFileSync(file, out);
-    console.log(`patched ${path.basename(file)} (+${cmdSize} bytes, first LC, ${install})`);
+    console.log(`patched ${path.basename(file)} (+${cmdSize} bytes, ${install})`);
 }
 
 /*
