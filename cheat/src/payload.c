@@ -73,6 +73,7 @@ static const char ko_payload[] =
     "        (\"team_random\", ctypes.c_int32), (\"team_value\", ctypes.c_int32),\n"
     "        (\"team_reroll\", ctypes.c_int32),\n"
     "        (\"tab\", ctypes.c_int32),\n"
+    "        (\"hook_on\", ctypes.c_int32),\n"
     "    ]\n"
     "\n"
     "\n"

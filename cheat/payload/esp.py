@@ -69,6 +69,7 @@ class _Cfg(ctypes.Structure):
         ("team_random", ctypes.c_int32), ("team_value", ctypes.c_int32),
         ("team_reroll", ctypes.c_int32),
         ("tab", ctypes.c_int32),
+        ("hook_on", ctypes.c_int32),
     ]
 
 

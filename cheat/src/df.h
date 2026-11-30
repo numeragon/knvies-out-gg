@@ -78,6 +78,8 @@ extern int pthread_detach(pthread_t);
 extern int pthread_mutex_init(void *, void *);
 extern int pthread_mutex_lock(void *);
 extern int pthread_mutex_unlock(void *);
+struct timespec { long tv_sec; long tv_nsec; };
+extern int nanosleep(const struct timespec *, struct timespec *);
 
 /* ---------- objc runtime ---------- */
 typedef void *id;

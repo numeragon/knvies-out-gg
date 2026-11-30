@@ -98,6 +98,7 @@ static void ko_cfg_save(void)
             c->aim_on, c->aim_vis_only, c->aim_ignore_down, c->aim_bone, c->aim_priority,
             (double)c->aim_fov, (double)c->aim_smooth, (double)c->aim_range, (double)c->aim_human,
             (double)c->aim_reaction, c->stealth, c->team_spoof, c->team_random, c->team_value);
+    fprintf(f, "hook=%d\n", c->hook_on);
     fclose(f);
 }
 
@@ -147,6 +148,7 @@ static void ko_cfg_load(void)
             else if (strcmp(key, "spoof") == 0) ko_sh.cfg.team_spoof = v;
             else if (strcmp(key, "rnd") == 0) ko_sh.cfg.team_random = v;
             else if (strcmp(key, "cteam") == 0) ko_sh.cfg.team_value = v;
+            else if (strcmp(key, "hook") == 0) ko_sh.cfg.hook_on = v;
         } else if (sscanf(val, "%f", &fv) == 1) {
             if (strcmp(key, "width") == 0) ko_sh.cfg.esp_width = fv;
             else if (strcmp(key, "fov") == 0) ko_sh.cfg.aim_fov = fv;
@@ -193,6 +195,7 @@ static void ko_cfg_defaults(void)
     ko_sh.cfg.py_hz = 30;
     ko_sh.cfg.stealth = 1;
     ko_sh.cfg.team_value = 12;
+    ko_sh.cfg.hook_on = 1;
     ko_sh.cfg.tab = 0;
 }
 
@@ -315,6 +318,7 @@ static ko_row g_rows_misc[] = {
     { "Randomise id", RK_TOGGLE, &ko_sh.cfg.team_random, NULL, 0, 0, 0, NULL, A_NONE, NULL },
     { "Team id value", RK_SLIDER, &ko_sh.cfg.team_value, NULL, 1.f, 99.f, 1.f, NULL, A_NONE, NULL },
     { "Re-roll id", RK_BUTTON, NULL, NULL, 0, 0, 0, NULL, A_REROLL, NULL },
+    { "Python hook", RK_TOGGLE, &ko_sh.cfg.hook_on, NULL, 0, 0, 0, NULL, A_NONE, NULL },
     { "Dump game api", RK_BUTTON, NULL, NULL, 0, 0, 0, NULL, A_DUMP, NULL },
     { "Save settings", RK_BUTTON, NULL, NULL, 0, 0, 0, NULL, A_SAVE, NULL },
     { "Reset all", RK_BUTTON, NULL, NULL, 0, 0, 0, NULL, A_RESET, NULL },
@@ -860,8 +864,8 @@ static void ko_link_tick(id self, SEL _cmd, id link)
     (void)link;
     if (!g_built)
         ko_build_window();
-    if (++ticks == 40)
-        ko_py_install_hook();
+    if (++ticks == 40 && ko_sh.cfg.hook_on)
+        ko_py_install_hook_async();
     if (g_built)
         objc_msgSend(self, sel_registerName("setNeedsDisplay"));
 }

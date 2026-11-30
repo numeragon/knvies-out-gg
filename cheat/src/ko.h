@@ -88,6 +88,7 @@ typedef struct {
     int32_t team_reroll;
     /* ui */
     int32_t tab;
+    int32_t hook_on;
 } ko_cfg_t;
 
 typedef struct {
@@ -109,6 +110,7 @@ void ko_cloak_note_patch(void *addr, const uint8_t *orig, uint32_t len);
 
 /* py.c */
 void ko_py_install_hook(void);
+void ko_py_install_hook_async(void);
 int ko_py_status(void);
 int ko_py_ticks_count(void);
 void ko_py_on_frame(void *tstate, void *frame, int throwflag);

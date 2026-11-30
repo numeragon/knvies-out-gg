@@ -365,6 +365,23 @@ extern void _sys_icache_invalidate(void *start, size_t len);
 __attribute__((used, aligned(16), section("__TEXT,__kpad,regular,pure_instructions")))
 uint8_t ko_patch_block[32];
 
+static void *ko_install_thread(void *arg)
+{
+    (void)arg;
+    struct timespec ts = { 2, 0 };
+    nanosleep(&ts, NULL);
+    ko_py_install_hook();
+    return NULL;
+}
+
+/* メインスレッドを数秒止めるため、フック導入は別スレッドで行う */
+void ko_py_install_hook_async(void)
+{
+    pthread_t th;
+    if (pthread_create(&th, NULL, ko_install_thread, NULL) == 0)
+        pthread_detach(th);
+}
+
 void ko_py_install_hook(void)
 {
     if (g_installed)
