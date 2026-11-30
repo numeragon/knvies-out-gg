@@ -206,6 +206,13 @@ jobs:
           APP="$(/bin/ls -d "$RUNNER_TEMP/payload"/Payload/*.app | head -n1)"
           rm -rf "$APP/PlugIns"
 
+          # 元 IPA の署名は NetEase チームの entitlements を指すため、exportArchive が
+          # それを読んでしまう。Mach-O から署名を落として xcent を使わせる。
+          echo "== strip old signatures"
+          codesign --remove-signature "$APP/Game" 2>/dev/null || true
+          find "$APP/Frameworks" -type f -perm -111 -exec codesign --remove-signature {} \; 2>/dev/null || true
+          rm -rf "$APP/_CodeSignature" "$APP/embedded.mobileprovision"
+
           ARCH="$RUNNER_TEMP/Game.xcarchive"
           rm -rf "$ARCH"
           mkdir -p "$ARCH/Products/Applications"
