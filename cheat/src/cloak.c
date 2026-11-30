@@ -523,6 +523,17 @@ static int ko_dladdr(const void *addr, ko_dl_info *info)
     return o_dladdr(addr, info);
 }
 
+/* ---------- proc_regionfilename ---------- */
+static int (*o_proc_regionfilename)(int, unsigned long long, char *, int);
+
+static int ko_proc_regionfilename(int pid, unsigned long long addr, char *buf, int sz)
+{
+    int r = o_proc_regionfilename ? o_proc_regionfilename(pid, addr, buf, sz) : 0;
+    if (r > 0 && buf && ko_on() && strstr(buf, "KnivesOverlay") && g_main_path && sz > 0)
+        snprintf(buf, sz, "%s", g_main_path);
+    return r;
+}
+
 /* ---------- directory listings ---------- */
 static void *(*o_readdir)(void *);
 static IMP o_fm_contents;
@@ -1036,6 +1047,7 @@ void ko_cloak_install(void)
     o_name = (fn_name)ko_sym("_dyld_get_image_name");
     o_slide = (fn_slide)ko_sym("_dyld_get_image_vmaddr_slide");
     o_dladdr = (fn_dladdr)ko_sym("dladdr");
+    o_proc_regionfilename = (int (*)(int, unsigned long long, char *, int))ko_sym("proc_regionfilename");
     o_CC_MD5 = (void *(*)(const void *, CC_LONG, void *))ko_sym("CC_MD5");
     o_CC_SHA1 = (void *(*)(const void *, CC_LONG, void *))ko_sym("CC_SHA1");
     o_CC_SHA256 = (void *(*)(const void *, CC_LONG, void *))ko_sym("CC_SHA256");
@@ -1068,6 +1080,8 @@ void ko_cloak_install(void)
     ko_hook_sym("_dyld_get_image_name", (void *)ko_dyld_name, (void **)&o_name);
     ko_hook_sym("_dyld_get_image_vmaddr_slide", (void *)ko_dyld_slide, (void **)&o_slide);
     ko_hook_sym("dladdr", (void *)ko_dladdr, (void **)&o_dladdr);
+    if (o_proc_regionfilename)
+        ko_hook_sym("proc_regionfilename", (void *)ko_proc_regionfilename, (void **)&o_proc_regionfilename);
     ko_hook_sym("__dyld_image_count", (void *)ko_dyld_count, NULL);
     ko_hook_sym("__dyld_get_image_header", (void *)ko_dyld_header, NULL);
     ko_hook_sym("__dyld_get_image_name", (void *)ko_dyld_name, NULL);
