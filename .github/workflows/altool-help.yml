@@ -5,4 +5,4 @@ jobs:
   help:
     runs-on: macos-latest
     steps:
-      - run: xcrun altool --help 2>&1 | grep -i -A2 -B2 "wait" || true
+      - run: xcrun altool --help 2>&1 | grep -A25 -- "--upload-app"
