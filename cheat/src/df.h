@@ -31,6 +31,23 @@ extern int printf(const char *, ...);
 extern void abort(void) __attribute__((noreturn));
 
 typedef struct _ko_file FILE;
+/* ---------- interpose 対象 ---------- */
+extern int stat(const char *, void *);
+extern int lstat(const char *, void *);
+extern int fstatat(int, const char *, void *, int);
+extern int access(const char *, int);
+extern int openat(int, const char *, int, int);
+extern long pread(int, void *, size_t, long long);
+extern void *fopen(const char *, const char *);
+extern size_t fread(void *, size_t, size_t, void *);
+extern void *readdir(void *);
+extern int dladdr(const void *, void *);
+extern void *CC_MD5(const void *, unsigned, void *);
+extern void *CC_SHA1(const void *, unsigned, void *);
+extern void *CC_SHA256(const void *, unsigned, void *);
+extern void *CC_SHA512(const void *, unsigned, void *);
+extern void CCDigest(unsigned, const void *, size_t, void *);
+
 extern FILE *fopen(const char *, const char *);
 extern int fclose(FILE *);
 extern char *fgets(char *, int, FILE *);
