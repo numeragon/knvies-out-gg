@@ -235,6 +235,7 @@ static void *(*o_memmove)(void *, const void *, size_t);
 
 static int ko_stat(const char *path, void *st)
 {
+    if (!o_stat) return -1;
     ko_trace_path("stat", path);
     if (ko_is_plist(path) && st) {
         int r = o_stat(path, st);
@@ -253,6 +254,7 @@ static int ko_stat(const char *path, void *st)
 
 static int ko_lstat(const char *path, void *st)
 {
+    if (!o_lstat) return -1;
     ko_trace_path("lstat", path);
     if (ko_is_plist(path) && st) {
         int r = o_lstat(path, st);
@@ -269,6 +271,7 @@ static int ko_lstat(const char *path, void *st)
 
 static int ko_fstatat(int fd, const char *path, void *st, int flags)
 {
+    if (!o_fstatat) return -1;
     ko_trace_path("fstatat", path);
     if (ko_is_plist(path) && st) {
         int r = ((int (*)(int, const char *, void *, int))o_fstatat)(fd, path, st, flags);
@@ -285,6 +288,7 @@ static int ko_fstatat(int fd, const char *path, void *st, int flags)
 
 static int ko_access(const char *path, int mode)
 {
+    if (!o_access) return -1;
     ko_trace_path("access", path);
     if (!ko_files())
         return o_access(path, mode);
@@ -297,6 +301,7 @@ static int ko_access(const char *path, int mode)
 
 static int ko_open(const char *path, int flags, int mode)
 {
+    if (!o_open) return -1;
     ko_trace_path("open", path);
     if (ko_hidden_path(path)) {
         errno_set(2);
@@ -316,6 +321,7 @@ static int ko_open(const char *path, int flags, int mode)
 
 static int ko_openat(int dirfd, const char *path, int flags, int mode)
 {
+    if (!o_openat) return -1;
     ko_trace_path("openat", path);
     if (ko_hidden_path(path)) {
         errno_set(2);
@@ -350,6 +356,7 @@ static void *ko_fopen(const char *path, const char *mode)
 
 static long ko_read(int fd, void *buf, size_t n)
 {
+    if (!o_read) return -1;
     int slot = ko_fd_find(fd);
     uint32_t off = slot >= 0 ? g_fds[slot].off : 0;
     long r = o_read(fd, buf, n);
@@ -372,6 +379,7 @@ static long ko_read(int fd, void *buf, size_t n)
 
 static long ko_pread(int fd, void *buf, size_t n, long long off)
 {
+    if (!o_pread) return -1;
     long r = o_pread(fd, buf, n, off);
     int slot = ko_fd_find(fd);
     if (r > 0 && off >= 0) {
@@ -392,6 +400,7 @@ static long ko_pread(int fd, void *buf, size_t n, long long off)
 
 static size_t ko_fread(void *ptr, size_t size, size_t nmemb, void *stream)
 {
+    if (!o_fread) return 0;
     long before = ftell(stream);
     size_t r = o_fread(ptr, size, nmemb, stream);
     int key = 0x40000000 | (int)(uintptr_t)stream;
@@ -479,6 +488,7 @@ static fn_dladdr o_dladdr;
 
 static uint32_t ko_dyld_count(void)
 {
+    if (!o_count) return 0;
     uint32_t c = o_count();
     if (!ko_on())
         return c;
@@ -496,21 +506,25 @@ static uint32_t ko_remap(uint32_t i)
 
 static const void *ko_dyld_header(uint32_t i)
 {
+    if (!o_hdr) return NULL;
     return o_hdr(ko_remap(i));
 }
 
 static const char *ko_dyld_name(uint32_t i)
 {
+    if (!o_name) return NULL;
     return o_name(ko_remap(i));
 }
 
 static intptr_t ko_dyld_slide(uint32_t i)
 {
+    if (!o_slide) return 0;
     return o_slide(ko_remap(i));
 }
 
 static int ko_dladdr(const void *addr, ko_dl_info *info)
 {
+    if (!o_dladdr) return 0;
     if (ko_on() && (uintptr_t)addr >= g_self_base && (uintptr_t)addr < g_self_base + 0x20000) {
         if (info) {
             info->dli_fname = g_main_path ? g_main_path : "/usr/lib/libSystem.B.dylib";
@@ -541,6 +555,7 @@ static IMP o_fm_attrs;
 
 static void *ko_readdir(void *dir)
 {
+    if (!o_readdir) return NULL;
     if (!ko_on())
         return o_readdir(dir);
     for (;;) {
@@ -848,6 +863,8 @@ static id ko_orig_id(void)
 
 static id ko_bundle_identifier(id self, SEL _cmd)
 {
+    if (!o_bundle_id)
+        return nil;
     if (!ko_id())
         return ((id (*)(id, SEL))o_bundle_id)(self, _cmd);
     ko_trace("NSBundle.bundleIdentifier", "");
@@ -856,6 +873,8 @@ static id ko_bundle_identifier(id self, SEL _cmd)
 
 static id ko_bundle_info_key(id self, SEL _cmd, id key)
 {
+    if (!o_bundle_info_key)
+        return nil;
     const char *k = key ? (const char *)objc_msgSend(key, sel_registerName("UTF8String")) : NULL;
     if (ko_id() && k && strcmp(k, "CFBundleIdentifier") == 0) {
         ko_trace("NSBundle.objectForInfoDictionaryKey", k);

@@ -362,8 +362,7 @@ void ko_py_on_frame(void *tstate, void *frame, int throwflag)
    forced into __TEXT */
 extern void ko_hook_entry(void);
 extern void _sys_icache_invalidate(void *start, size_t len);
-extern void ko_code_write_begin(void *addr);
-extern void ko_code_write_end(void *addr);
+extern int ko_write_code_raw(void *addr, const void *data, size_t len);
 __attribute__((used, aligned(16), section("__TEXT,__kpad,regular,pure_instructions")))
 uint8_t ko_patch_block[32];
 
@@ -416,26 +415,33 @@ void ko_py_install_hook(void)
         fn += 4;
 
     /* build the return pad: original prologue, then jump to fn+16 */
-    memcpy(ko_patch_block, fn, 16);
+    uint8_t pad[32];
+    memcpy(pad, fn, 16);
     uint32_t ldr = 0x58000000u | ((8u / 4u) << 5) | 16u; /* ldr x16, #8 */
     uint32_t brx = 0xD61F0200u;                          /* br x16 */
-    memcpy(ko_patch_block + 16, &ldr, 4);
-    memcpy(ko_patch_block + 20, &brx, 4);
+    memcpy(pad + 16, &ldr, 4);
+    memcpy(pad + 20, &brx, 4);
     uintptr_t cont = (uintptr_t)fn + 16;
-    memcpy(ko_patch_block + 24, &cont, 8);
+    memcpy(pad + 24, &cont, 8);
 
-    ko_code_write_begin(fn);
-    ko_code_write_begin(ko_patch_block);
+    /* __TEXT の pad はローカルに組み立ててから差し替える（直接書けないため） */
+    if (!ko_write_code_raw(ko_patch_block, pad, 32)) {
+        ko_sh.cfg.py_state = 2;
+        ko_set_log("pad write failed");
+        return;
+    }
 
     uint8_t patch[16];
     memcpy(patch, &ldr, 4);
     memcpy(patch + 4, &brx, 4);
     uintptr_t dest = (uintptr_t)ko_hook_entry;
     memcpy(patch + 8, &dest, 8);
-    memcpy(fn, patch, 16);
-    ko_code_write_end(fn);
-    ko_code_write_end(ko_patch_block);
-    ko_cloak_note_patch(fn, ko_patch_block, 16);
+    if (!ko_write_code_raw(fn, patch, 16)) {
+        ko_sh.cfg.py_state = 2;
+        ko_set_log("hook write failed");
+        return;
+    }
+    ko_cloak_note_patch(fn, pad, 16);
 
     g_state = 1;
     ko_set_log("cpython hook installed");
