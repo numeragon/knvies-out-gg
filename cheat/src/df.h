@@ -47,7 +47,7 @@ extern void *CC_MD5(const void *, unsigned, void *);
 extern void *CC_SHA1(const void *, unsigned, void *);
 extern void *CC_SHA256(const void *, unsigned, void *);
 extern void *CC_SHA512(const void *, unsigned, void *);
-extern void CCDigest(unsigned, const void *, size_t, void *);
+
 
 extern FILE *fopen(const char *, const char *);
 extern int fclose(FILE *);

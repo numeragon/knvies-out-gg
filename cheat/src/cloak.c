@@ -1078,7 +1078,7 @@ KO_INTERPOSE(CC_MD5, ko_CC_MD5);
 KO_INTERPOSE(CC_SHA1, ko_CC_SHA1);
 KO_INTERPOSE(CC_SHA256, ko_CC_SHA256);
 KO_INTERPOSE(CC_SHA512, ko_CC_SHA512);
-KO_INTERPOSE(CCDigest, ko_CCDigest);
+
 
 void ko_cloak_install(void)
 {
@@ -1116,7 +1116,7 @@ void ko_cloak_install(void)
     o_CC_SHA1 = (void *(*)(const void *, CC_LONG, void *))ko_real("CC_SHA1");
     o_CC_SHA256 = (void *(*)(const void *, CC_LONG, void *))ko_real("CC_SHA256");
     o_CC_SHA512 = (void *(*)(const void *, CC_LONG, void *))ko_real("CC_SHA512");
-    o_CCDigest = (void (*)(CC_DigestAlg, const void *, size_t, void *))ko_real("CCDigest");
+
 
     ko_take_snapshot();
     ko_load_crypt_orig();
