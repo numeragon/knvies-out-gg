@@ -37,14 +37,35 @@ static uint32_t ko_hk_rd32(const void *p)
 
 /* TXM 環境では mprotect だけでは __TEXT が書けない。VM_PROT_COPY 付きの
    mach_vm_protect でプライベートコピーを強制してから書く。 */
-static int ko_make_writable(void *addr, size_t len)
+/* TXM では書き込み可能にすると実行権限が外れる。書く間だけ RWX に上げ、
+   書き終えたら RX へ戻す（戻す前に実行すると SIGKILL）。maxprot も同時に上げる。 */
+static void ko_page_rw(void *addr, size_t len)
 {
     uintptr_t page = (uintptr_t)addr & ~(uintptr_t)0xFFF;
     size_t size = (((uintptr_t)addr + len) - page + 0xFFF) & ~(uintptr_t)0xFFF;
-    mach_vm_protect(mach_task_self_, (unsigned long long)page, (unsigned long long)size, 0,
+    mach_vm_protect(mach_task_self_, (unsigned long long)page, (unsigned long long)size, 1,
                     KO_VM_PROT_READ | KO_VM_PROT_WRITE | KO_VM_PROT_COPY | KO_VM_PROT_EXECUTE);
     mprotect((void *)page, size, PROT_READ | PROT_WRITE | PROT_EXEC);
-    return 1;
+}
+
+static void ko_page_rx(void *addr, size_t len)
+{
+    uintptr_t page = (uintptr_t)addr & ~(uintptr_t)0xFFF;
+    size_t size = (((uintptr_t)addr + len) - page + 0xFFF) & ~(uintptr_t)0xFFF;
+    mach_vm_protect(mach_task_self_, (unsigned long long)page, (unsigned long long)size, 1,
+                    KO_VM_PROT_READ | KO_VM_PROT_EXECUTE);
+    mprotect((void *)page, size, PROT_READ | PROT_EXEC);
+    _sys_icache_invalidate((void *)page, size);
+}
+
+void ko_code_write_begin(void *addr)
+{
+    ko_page_rw(addr, 16);
+}
+
+void ko_code_write_end(void *addr)
+{
+    ko_page_rx(addr, 16);
 }
 
 int ko_hook_install(void *target, void *replacement, void **tramp_out)
@@ -67,8 +88,8 @@ int ko_hook_install(void *target, void *replacement, void **tramp_out)
     uintptr_t cont = (uintptr_t)fn + 16;
     memcpy(tramp + 24, &cont, 8);
 
-    ko_make_writable(fn, 16);
-    ko_make_writable(tramp, 32);
+    ko_page_rw(fn, 16);
+    ko_page_rw(tramp, 32);
 
     uint8_t patch[16];
     memcpy(patch, &ldr, 4);
@@ -76,7 +97,8 @@ int ko_hook_install(void *target, void *replacement, void **tramp_out)
     uintptr_t dest = (uintptr_t)replacement;
     memcpy(patch + 8, &dest, 8);
     memcpy(fn, patch, 16);
-    _sys_icache_invalidate((void *)((uintptr_t)fn & ~(uintptr_t)0xFFF), 0x1000);
+    ko_page_rx(fn, 16);
+    ko_page_rx(tramp, 32);
 
     if (tramp_out)
         *tramp_out = tramp;

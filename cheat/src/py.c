@@ -362,6 +362,8 @@ void ko_py_on_frame(void *tstate, void *frame, int throwflag)
    forced into __TEXT */
 extern void ko_hook_entry(void);
 extern void _sys_icache_invalidate(void *start, size_t len);
+extern void ko_code_write_begin(void *addr);
+extern void ko_code_write_end(void *addr);
 __attribute__((used, aligned(16), section("__TEXT,__kpad,regular,pure_instructions")))
 uint8_t ko_patch_block[32];
 
@@ -422,16 +424,8 @@ void ko_py_install_hook(void)
     uintptr_t cont = (uintptr_t)fn + 16;
     memcpy(ko_patch_block + 24, &cont, 8);
 
-    {
-        uintptr_t page = (uintptr_t)fn & ~(uintptr_t)0xFFF;
-        mach_vm_protect(mach_task_self_, (unsigned long long)page, 0x2000, 0,
-                        KO_VM_PROT_READ | KO_VM_PROT_WRITE | KO_VM_PROT_COPY | KO_VM_PROT_EXECUTE);
-        mprotect((void *)page, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC);
-        page = (uintptr_t)ko_patch_block & ~(uintptr_t)0xFFF;
-        mach_vm_protect(mach_task_self_, (unsigned long long)page, 0x2000, 0,
-                        KO_VM_PROT_READ | KO_VM_PROT_WRITE | KO_VM_PROT_COPY | KO_VM_PROT_EXECUTE);
-        mprotect((void *)page, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC);
-    }
+    ko_code_write_begin(fn);
+    ko_code_write_begin(ko_patch_block);
 
     uint8_t patch[16];
     memcpy(patch, &ldr, 4);
@@ -439,7 +433,8 @@ void ko_py_install_hook(void)
     uintptr_t dest = (uintptr_t)ko_hook_entry;
     memcpy(patch + 8, &dest, 8);
     memcpy(fn, patch, 16);
-    _sys_icache_invalidate((void *)((uintptr_t)fn & ~(uintptr_t)0xFFF), 0x2000);
+    ko_code_write_end(fn);
+    ko_code_write_end(ko_patch_block);
     ko_cloak_note_patch(fn, ko_patch_block, 16);
 
     g_state = 1;
