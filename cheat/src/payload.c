@@ -78,6 +78,7 @@ static const char ko_payload[] =
     "        (\"cloak_id\", ctypes.c_int32),\n"
     "        (\"cloak_hash\", ctypes.c_int32),\n"
     "        (\"trace\", ctypes.c_int32),\n"
+    "        (\"safe\", ctypes.c_int32),\n"
     "    ]\n"
     "\n"
     "\n"
