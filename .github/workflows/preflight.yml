@@ -1,0 +1,44 @@
+name: Preflight (compile only)
+
+on:
+  push:
+    paths:
+      - "cheat/**"
+      - "tools/**"
+      - ".github/workflows/preflight.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Static checks
+        run: |
+          set -e
+          for f in tools/*.js tools/ci/*.js; do
+            [ -e "$f" ] || continue
+            node --check "$f"
+          done
+          python3 -c "import ast,sys; ast.parse(open('cheat/payload/esp.py').read()); print('esp.py ok')"
+          bash -n tools/sign.sh
+          bash -n tools/sign-app.sh
+          bash -n tools/ci/*.sh
+          echo "static checks ok"
+
+      - name: Compile dylib
+        run: node tools/build.js
+
+      - name: Show interpose table
+        run: |
+          otool -s __DATA __interpose build/KnivesOverlay.dylib | head -n 5 || true
+          nm -u build/KnivesOverlay.dylib | egrep "CCDigest|interpose" || true

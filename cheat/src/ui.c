@@ -21,6 +21,7 @@ static id g_root;
 static id g_link;
 static id g_target;
 static void ko_setup(id self, SEL _cmd);
+static void ko_boot_ok(id self, SEL _cmd);
 static int g_built;
 
 static CGRect g_panel = { { 12, 80 }, { 300, 0 } };
@@ -61,6 +62,37 @@ void ko_set_log(const char *fmt, ...)
     ko_sh.log_len = (int)strlen(ko_sh.log);
 }
 
+/* ---------- boot watchdog ---------- */
+static void ko_boot_path(char *out, size_t n)
+{
+    const char *h = (const char *)objc_msgSend(NSHomeDirectory(), sel_registerName("UTF8String"));
+    snprintf(out, n, "%s/Documents/ko_boot", h ? h : "/tmp");
+}
+
+int ko_boot_load(void)
+{
+    char path[512];
+    ko_boot_path(path, sizeof(path));
+    int v = 0;
+    FILE *f = fopen(path, "r");
+    if (f) {
+        if (fscanf(f, "%d", &v) != 1)
+            v = 0;
+        fclose(f);
+    }
+    return v;
+}
+
+void ko_boot_store(int value)
+{
+    char path[512];
+    ko_boot_path(path, sizeof(path));
+    FILE *f = fopen(path, "w");
+    if (f) {
+        fprintf(f, "%d", value);
+        fclose(f);
+    }
+}
 /* ---------- settings persistence ---------- */
 static void ko_cfg_path(char *out, size_t n)
 {
@@ -334,6 +366,7 @@ static ko_row g_rows_misc[] = {
     { "Cloak: bundle id", RK_TOGGLE, &ko_sh.cfg.cloak_id, NULL, 0, 0, 0, NULL, A_NONE, NULL },
     { "Cloak: hashes", RK_TOGGLE, &ko_sh.cfg.cloak_hash, NULL, 0, 0, 0, NULL, A_NONE, NULL },
     { "Trace log", RK_TOGGLE, &ko_sh.cfg.trace, NULL, 0, 0, 0, NULL, A_NONE, NULL },
+    { "Safe mode", RK_TOGGLE, &ko_sh.cfg.safe, NULL, 0, 0, 0, NULL, A_NONE, NULL },
     { "Dump game api", RK_BUTTON, NULL, NULL, 0, 0, 0, NULL, A_DUMP, NULL },
     { "Save settings", RK_BUTTON, NULL, NULL, 0, 0, 0, NULL, A_SAVE, NULL },
     { "Reset all", RK_BUTTON, NULL, NULL, 0, 0, 0, NULL, A_RESET, NULL },
@@ -872,6 +905,13 @@ static void ko_build_window(void)
     ko_set_log("overlay window ready");
 }
 
+static void ko_boot_ok(id self, SEL _cmd)
+{
+    (void)self;
+    (void)_cmd;
+    ko_boot_store(0);
+}
+
 static void ko_link_tick(id self, SEL _cmd, id link)
 {
     static unsigned ticks;
@@ -879,7 +919,7 @@ static void ko_link_tick(id self, SEL _cmd, id link)
     (void)link;
     if (!g_built)
         ko_build_window();
-    if (++ticks == 40 && ko_sh.cfg.hook_on)
+    if (++ticks == 40 && ko_sh.cfg.hook_on && !ko_sh.cfg.safe)
         ko_py_install_hook_async();
     if (g_built)
         objc_msgSend(self, sel_registerName("setNeedsDisplay"));
@@ -903,6 +943,7 @@ void ko_ui_start(void)
     else {
         class_addMethod(linkClass, sel_registerName("koTick:"), (IMP)ko_link_tick, "v@:@");
         class_addMethod(linkClass, sel_registerName("koSetup"), (IMP)ko_setup, "v@:");
+        class_addMethod(linkClass, sel_registerName("koBootOk"), (IMP)ko_boot_ok, "v@:");
         objc_registerClassPair(linkClass);
     }
     id target = objc_msgSend((id)linkClass, sel_registerName("alloc"));
@@ -943,4 +984,6 @@ static void ko_setup(id self, SEL _cmd)
         return;
     }
     objc_msgSend(g_link, sel_registerName("addToRunLoop:forMode:"), loop, mode);
+    /* 15 秒生き残ったら起動成功とみなして watchdog を戻す */
+    ((void (*)(id, SEL, SEL, id, double))objc_msgSend)(g_target, sel_registerName("performSelector:withObject:afterDelay:"), sel_registerName("koBootOk"), nil, 15.0);
 }

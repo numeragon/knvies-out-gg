@@ -74,6 +74,7 @@ class _Cfg(ctypes.Structure):
         ("cloak_id", ctypes.c_int32),
         ("cloak_hash", ctypes.c_int32),
         ("trace", ctypes.c_int32),
+        ("safe", ctypes.c_int32),
     ]
 
 

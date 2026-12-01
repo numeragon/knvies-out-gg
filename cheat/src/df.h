@@ -54,6 +54,7 @@ extern int fclose(FILE *);
 extern char *fgets(char *, int, FILE *);
 extern int fprintf(FILE *, const char *, ...);
 extern int sscanf(const char *, const char *, ...);
+extern int fscanf(FILE *, const char *, ...);
 extern float cosf(float);
 extern float sinf(float);
 extern void *NSHomeDirectory(void);

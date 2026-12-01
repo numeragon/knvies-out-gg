@@ -93,6 +93,7 @@ typedef struct {
     int32_t cloak_id;
     int32_t cloak_hash;
     int32_t trace;
+    int32_t safe;
 } ko_cfg_t;
 
 typedef struct {
