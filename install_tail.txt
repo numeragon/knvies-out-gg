@@ -1,0 +1,42 @@
+    /* 実装ポインタは libSystem から直接取得する（interpose の影響を受けない） */
+    o_stat = (fn_path)ko_real("stat");
+    o_lstat = (fn_path)ko_real("lstat");
+    o_fstatat = (fn_openat_t)ko_real("fstatat");
+    o_open = (fn_open_t)ko_real("open");
+    o_openat = (fn_openat_t)ko_real("openat");
+    o_read = (fn_read_t)ko_real("read");
+    o_pread = (fn_pread_t)ko_real("pread");
+    o_fopen = (fn_fopen_t)ko_real("fopen");
+    o_fread = (fn_fread_t)ko_real("fread");
+    o_readdir = (void *(*)(void *))ko_real("readdir");
+    o_access = (int (*)(const char *, int))ko_real("access");
+    o_memcpy = (void *(*)(void *, const void *, size_t))ko_real("memcpy");
+    o_memmove = (void *(*)(void *, const void *, size_t))ko_real("memmove");
+    o_memcmp = (int (*)(const void *, const void *, size_t))ko_real("memcmp");
+    o_count = (fn_count)ko_real("_dyld_image_count");
+    o_hdr = (fn_hdr)ko_real("_dyld_get_image_header");
+    o_name = (fn_name)ko_real("_dyld_get_image_name");
+    o_slide = (fn_slide)ko_real("_dyld_get_image_vmaddr_slide");
+    o_dladdr = (fn_dladdr)ko_real("dladdr");
+    o_proc_regionfilename = (int (*)(int, unsigned long long, char *, int))ko_real("proc_regionfilename");
+    o_CC_MD5 = (void *(*)(const void *, CC_LONG, void *))ko_real("CC_MD5");
+    o_CC_SHA1 = (void *(*)(const void *, CC_LONG, void *))ko_real("CC_SHA1");
+    o_CC_SHA256 = (void *(*)(const void *, CC_LONG, void *))ko_real("CC_SHA256");
+    o_CC_SHA512 = (void *(*)(const void *, CC_LONG, void *))ko_real("CC_SHA512");
+    o_CCDigest = (void (*)(CC_DigestAlg, const void *, size_t, void *))ko_real("CCDigest");
+
+    ko_take_snapshot();
+    ko_load_crypt_orig();
+    ko_load_orig_plist();
+    g_ready = 1;
+
+    /* ObjC メソッドは IMP 差し替え（ページ書き換えなし） */
+    o_fm_contents = ko_patch_method("NSFileManager", "contentsOfDirectoryAtPath:error:", (IMP)ko_fm_contents);
+    o_fm_attrs = ko_patch_method("NSFileManager", "attributesOfItemAtPath:error:", (IMP)ko_fm_attrs);
+    o_fm_exists = ko_patch_method("NSFileManager", "fileExistsAtPath:", (IMP)ko_fm_exists);
+    o_contents_at_path = ko_patch_method("NSFileManager", "contentsAtPath:", (IMP)ko_contents_at_path);
+    o_bundle_id = ko_patch_method("NSBundle", "bundleIdentifier", (IMP)ko_bundle_identifier);
+    o_bundle_info_key = ko_patch_method("NSBundle", "objectForInfoDictionaryKey:", (IMP)ko_bundle_info_key);
+
+    ko_set_log("cloak active (interpose)");
+}

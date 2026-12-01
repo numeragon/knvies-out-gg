@@ -1036,6 +1036,50 @@ void ko_cloak_note_patch(void *addr, const uint8_t *orig, uint32_t len)
     memcpy(p->orig, orig, len);
 }
 
+/* ---------- dyld __interpose（コードページを書き換えない） ---------- */
+/* dyld が GOT を差し替えるので、共有キャッシュの __TEXT を触らずに済む。 */
+static void *g_libsystem;
+
+static void *ko_real(const char *name)
+{
+    if (!g_libsystem)
+        g_libsystem = dlopen("/usr/lib/libSystem.B.dylib", RTLD_LAZY);
+    return g_libsystem ? dlsym(g_libsystem, name) : NULL;
+}
+
+#define KO_INTERPOSE(sym, repl)                                                       \
+    __attribute__((used, section("__DATA,__interpose")))                              \
+    static const struct {                                                             \
+        const void *replacement;                                                      \
+        const void *replacee;                                                         \
+    } _ko_i_##sym = { (const void *)(repl), (const void *)(sym) }
+
+KO_INTERPOSE(stat, ko_stat);
+KO_INTERPOSE(lstat, ko_lstat);
+KO_INTERPOSE(fstatat, ko_fstatat);
+KO_INTERPOSE(access, ko_access);
+KO_INTERPOSE(open, ko_open);
+KO_INTERPOSE(openat, ko_openat);
+KO_INTERPOSE(read, ko_read);
+KO_INTERPOSE(pread, ko_pread);
+KO_INTERPOSE(fopen, ko_fopen);
+KO_INTERPOSE(fread, ko_fread);
+KO_INTERPOSE(readdir, ko_readdir);
+KO_INTERPOSE(memcpy, ko_memcpy);
+KO_INTERPOSE(memmove, ko_memmove);
+KO_INTERPOSE(memcmp, ko_memcmp);
+KO_INTERPOSE(_dyld_image_count, ko_dyld_count);
+KO_INTERPOSE(_dyld_get_image_header, ko_dyld_header);
+KO_INTERPOSE(_dyld_get_image_name, ko_dyld_name);
+KO_INTERPOSE(_dyld_get_image_vmaddr_slide, ko_dyld_slide);
+KO_INTERPOSE(dladdr, ko_dladdr);
+KO_INTERPOSE(proc_regionfilename, ko_proc_regionfilename);
+KO_INTERPOSE(CC_MD5, ko_CC_MD5);
+KO_INTERPOSE(CC_SHA1, ko_CC_SHA1);
+KO_INTERPOSE(CC_SHA256, ko_CC_SHA256);
+KO_INTERPOSE(CC_SHA512, ko_CC_SHA512);
+KO_INTERPOSE(CCDigest, ko_CCDigest);
+
 void ko_cloak_install(void)
 {
     if (g_installed)
@@ -1047,88 +1091,47 @@ void ko_cloak_install(void)
         return;
 
     /* resolve originals before anything is patched */
-    o_stat = (fn_path)ko_sym("stat");
-    o_lstat = (fn_path)ko_sym("lstat");
-    o_fstatat = (fn_openat_t)ko_sym("fstatat");
-    o_open = (fn_open_t)ko_sym("open");
-    o_openat = (fn_openat_t)ko_sym("openat");
-    o_read = (fn_read_t)ko_sym("read");
-    o_pread = (fn_pread_t)ko_sym("pread");
-    o_fopen = (fn_fopen_t)ko_sym("fopen");
-    o_fread = (fn_fread_t)ko_sym("fread");
-    o_access = (int (*)(const char *, int))ko_sym("access");
-    o_memcpy = (void *(*)(void *, const void *, size_t))ko_sym("memcpy");
-    o_memmove = (void *(*)(void *, const void *, size_t))ko_sym("memmove");
-    o_memcmp = (int (*)(const void *, const void *, size_t))ko_sym("memcmp");
-    o_count = (fn_count)ko_sym("_dyld_image_count");
-    o_hdr = (fn_hdr)ko_sym("_dyld_get_image_header");
-    o_name = (fn_name)ko_sym("_dyld_get_image_name");
-    o_slide = (fn_slide)ko_sym("_dyld_get_image_vmaddr_slide");
-    o_dladdr = (fn_dladdr)ko_sym("dladdr");
-    o_proc_regionfilename = (int (*)(int, unsigned long long, char *, int))ko_sym("proc_regionfilename");
-    o_CC_MD5 = (void *(*)(const void *, CC_LONG, void *))ko_sym("CC_MD5");
-    o_CC_SHA1 = (void *(*)(const void *, CC_LONG, void *))ko_sym("CC_SHA1");
-    o_CC_SHA256 = (void *(*)(const void *, CC_LONG, void *))ko_sym("CC_SHA256");
-    o_CC_SHA512 = (void *(*)(const void *, CC_LONG, void *))ko_sym("CC_SHA512");
-    o_CCDigest = (void (*)(CC_DigestAlg, const void *, size_t, void *))ko_sym("CCDigest");
+    /* 実装ポインタは libSystem から直接取得する（interpose の影響を受けない） */
+    o_stat = (fn_path)ko_real("stat");
+    o_lstat = (fn_path)ko_real("lstat");
+    o_fstatat = (fn_openat_t)ko_real("fstatat");
+    o_open = (fn_open_t)ko_real("open");
+    o_openat = (fn_openat_t)ko_real("openat");
+    o_read = (fn_read_t)ko_real("read");
+    o_pread = (fn_pread_t)ko_real("pread");
+    o_fopen = (fn_fopen_t)ko_real("fopen");
+    o_fread = (fn_fread_t)ko_real("fread");
+    o_readdir = (void *(*)(void *))ko_real("readdir");
+    o_access = (int (*)(const char *, int))ko_real("access");
+    o_memcpy = (void *(*)(void *, const void *, size_t))ko_real("memcpy");
+    o_memmove = (void *(*)(void *, const void *, size_t))ko_real("memmove");
+    o_memcmp = (int (*)(const void *, const void *, size_t))ko_real("memcmp");
+    o_count = (fn_count)ko_real("_dyld_image_count");
+    o_hdr = (fn_hdr)ko_real("_dyld_get_image_header");
+    o_name = (fn_name)ko_real("_dyld_get_image_name");
+    o_slide = (fn_slide)ko_real("_dyld_get_image_vmaddr_slide");
+    o_dladdr = (fn_dladdr)ko_real("dladdr");
+    o_proc_regionfilename = (int (*)(int, unsigned long long, char *, int))ko_real("proc_regionfilename");
+    o_CC_MD5 = (void *(*)(const void *, CC_LONG, void *))ko_real("CC_MD5");
+    o_CC_SHA1 = (void *(*)(const void *, CC_LONG, void *))ko_real("CC_SHA1");
+    o_CC_SHA256 = (void *(*)(const void *, CC_LONG, void *))ko_real("CC_SHA256");
+    o_CC_SHA512 = (void *(*)(const void *, CC_LONG, void *))ko_real("CC_SHA512");
+    o_CCDigest = (void (*)(CC_DigestAlg, const void *, size_t, void *))ko_real("CCDigest");
 
     ko_take_snapshot();
     ko_load_crypt_orig();
     ko_load_orig_plist();
     g_ready = 1;
 
-    /* libc */
-    ko_hook_sym("stat", (void *)ko_stat, (void **)&o_stat);
-    ko_hook_sym("lstat", (void *)ko_lstat, (void **)&o_lstat);
-    ko_hook_sym("fstatat", (void *)ko_fstatat, (void **)&o_fstatat);
-    ko_hook_sym("access", (void *)ko_access, (void **)&o_access);
-    ko_hook_sym("open", (void *)ko_open, (void **)&o_open);
-    ko_hook_sym("openat", (void *)ko_openat, (void **)&o_openat);
-    ko_hook_sym("read", (void *)ko_read, (void **)&o_read);
-    ko_hook_sym("pread", (void *)ko_pread, (void **)&o_pread);
-    ko_hook_sym("fopen", (void *)ko_fopen, (void **)&o_fopen);
-    ko_hook_sym("fread", (void *)ko_fread, (void **)&o_fread);
-    ko_hook_sym("memcpy", (void *)ko_memcpy, (void **)&o_memcpy);
-    ko_hook_sym("memmove", (void *)ko_memmove, (void **)&o_memmove);
-    ko_hook_sym("memcmp", (void *)ko_memcmp, (void **)&o_memcmp);
-
-    /* dyld */
-    ko_hook_sym("_dyld_image_count", (void *)ko_dyld_count, (void **)&o_count);
-    ko_hook_sym("_dyld_get_image_header", (void *)ko_dyld_header, (void **)&o_hdr);
-    ko_hook_sym("_dyld_get_image_name", (void *)ko_dyld_name, (void **)&o_name);
-    ko_hook_sym("_dyld_get_image_vmaddr_slide", (void *)ko_dyld_slide, (void **)&o_slide);
-    ko_hook_sym("dladdr", (void *)ko_dladdr, (void **)&o_dladdr);
-    if (o_proc_regionfilename)
-        ko_hook_sym("proc_regionfilename", (void *)ko_proc_regionfilename, (void **)&o_proc_regionfilename);
-    ko_hook_sym("__dyld_image_count", (void *)ko_dyld_count, NULL);
-    ko_hook_sym("__dyld_get_image_header", (void *)ko_dyld_header, NULL);
-    ko_hook_sym("__dyld_get_image_name", (void *)ko_dyld_name, NULL);
-    ko_hook_sym("__dyld_get_image_vmaddr_slide", (void *)ko_dyld_slide, NULL);
-
-    /* directory listings */
-    ko_hook_sym("readdir", (void *)ko_readdir, (void **)&o_readdir);
+    /* ObjC メソッドは IMP 差し替え（ページ書き換えなし） */
     o_fm_contents = ko_patch_method("NSFileManager", "contentsOfDirectoryAtPath:error:", (IMP)ko_fm_contents);
     o_fm_attrs = ko_patch_method("NSFileManager", "attributesOfItemAtPath:error:", (IMP)ko_fm_attrs);
-
-    /* NSFileManager */
     o_fm_exists = ko_patch_method("NSFileManager", "fileExistsAtPath:", (IMP)ko_fm_exists);
     o_contents_at_path = ko_patch_method("NSFileManager", "contentsAtPath:", (IMP)ko_contents_at_path);
-
-    /* hashing */
-    if (o_CC_MD5)
-        ko_hook_sym("CC_MD5", (void *)ko_CC_MD5, (void **)&o_CC_MD5);
-    if (o_CC_SHA1)
-        ko_hook_sym("CC_SHA1", (void *)ko_CC_SHA1, (void **)&o_CC_SHA1);
-    if (o_CC_SHA256)
-        ko_hook_sym("CC_SHA256", (void *)ko_CC_SHA256, (void **)&o_CC_SHA256);
-    if (o_CC_SHA512)
-        ko_hook_sym("CC_SHA512", (void *)ko_CC_SHA512, (void **)&o_CC_SHA512);
-    if (o_CCDigest)
-        ko_hook_sym("CCDigest", (void *)ko_CCDigest, (void **)&o_CCDigest);
-
-    /* identity */
     o_bundle_id = ko_patch_method("NSBundle", "bundleIdentifier", (IMP)ko_bundle_identifier);
     o_bundle_info_key = ko_patch_method("NSBundle", "objectForInfoDictionaryKey:", (IMP)ko_bundle_info_key);
 
-    ko_set_log("cloak active");
+    ko_set_log("cloak active (interpose)");
 }
+
+

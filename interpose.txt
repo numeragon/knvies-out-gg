@@ -1,0 +1,44 @@
+/* ---------- dyld __interpose（コードページを書き換えない） ---------- */
+/* dyld が GOT を差し替えるので、共有キャッシュの __TEXT を触らずに済む。 */
+static void *g_libsystem;
+
+static void *ko_real(const char *name)
+{
+    if (!g_libsystem)
+        g_libsystem = dlopen("/usr/lib/libSystem.B.dylib", RTLD_LAZY);
+    return g_libsystem ? dlsym(g_libsystem, name) : NULL;
+}
+
+#define KO_INTERPOSE(sym, repl)                                                       \
+    __attribute__((used, section("__DATA,__interpose")))                              \
+    static const struct {                                                             \
+        const void *replacement;                                                      \
+        const void *replacee;                                                         \
+    } _ko_i_##sym = { (const void *)(repl), (const void *)(sym) }
+
+KO_INTERPOSE(stat, ko_stat);
+KO_INTERPOSE(lstat, ko_lstat);
+KO_INTERPOSE(fstatat, ko_fstatat);
+KO_INTERPOSE(access, ko_access);
+KO_INTERPOSE(open, ko_open);
+KO_INTERPOSE(openat, ko_openat);
+KO_INTERPOSE(read, ko_read);
+KO_INTERPOSE(pread, ko_pread);
+KO_INTERPOSE(fopen, ko_fopen);
+KO_INTERPOSE(fread, ko_fread);
+KO_INTERPOSE(readdir, ko_readdir);
+KO_INTERPOSE(memcpy, ko_memcpy);
+KO_INTERPOSE(memmove, ko_memmove);
+KO_INTERPOSE(memcmp, ko_memcmp);
+KO_INTERPOSE(_dyld_image_count, ko_dyld_count);
+KO_INTERPOSE(_dyld_get_image_header, ko_dyld_header);
+KO_INTERPOSE(_dyld_get_image_name, ko_dyld_name);
+KO_INTERPOSE(_dyld_get_image_vmaddr_slide, ko_dyld_slide);
+KO_INTERPOSE(dladdr, ko_dladdr);
+KO_INTERPOSE(proc_regionfilename, ko_proc_regionfilename);
+KO_INTERPOSE(CC_MD5, ko_CC_MD5);
+KO_INTERPOSE(CC_SHA1, ko_CC_SHA1);
+KO_INTERPOSE(CC_SHA256, ko_CC_SHA256);
+KO_INTERPOSE(CC_SHA512, ko_CC_SHA512);
+KO_INTERPOSE(CCDigest, ko_CCDigest);
+
